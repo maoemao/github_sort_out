@@ -24,16 +24,18 @@ const configFile=path.join(dataDir,'settings.json');let stored=await readJson(co
 const dbFile=path.join(dataDir,'repositories.sqlite');const store=new RepositoryStore(dbFile);
 await chmod(dbFile,0o600);await initializeStore(store,dataDir,root);
 const envNames={username:'GITHUB_USERNAME',baseUrl:'LLM_BASE_URL',model:'LLM_MODEL',apiKey:'LLM_API_KEY',githubToken:'GITHUB_TOKEN',embeddingModel:'EMBEDDING_MODEL',embeddingBaseUrl:'EMBEDDING_BASE_URL',embeddingApiKey:'EMBEDDING_API_KEY'};
-const geminiFallbacks={baseUrl:'GEMINI_BASE_URL',model:'GEMINI_MODEL',apiKey:'GEMINI_API_KEY'};
+const geminiFallbacks={baseUrl:'GEMINI_BASE_URL',model:'GEMINI_MODEL',apiKey:'GEMINI_API_KEY',embeddingBaseUrl:'GEMINI_BASE_URL',embeddingApiKey:'GEMINI_API_KEY'};
 function effectiveConfig(){
   const c={username:'maoemao',baseUrl:'https://api.openai.com/v1',model:'',apiKey:'',githubToken:'',embeddingModel:'',embeddingBaseUrl:'',embeddingApiKey:''};
   for(const [key,env]of Object.entries(envNames)){
     const gemEnv=geminiFallbacks[key];
-    c[key]=process.env[env]||(gemEnv&&process.env[gemEnv])||stored[key]||c[key];
+    c[key]=(process.env[env]||(gemEnv&&process.env[gemEnv])||stored[key]||c[key]||'').trim();
   }
   if(!process.env.LLM_BASE_URL&&!process.env.GEMINI_BASE_URL&&!stored.baseUrl&&process.env.GEMINI_API_KEY){
-    c.baseUrl='https://generativelanguage.googleapis.com/v1beta/openai/';
+    c.baseUrl='https://generativelanguage.googleapis.com/v1beta/openai';
   }
+  c.baseUrl=c.baseUrl.replace(/\/+$/,'');
+  c.embeddingBaseUrl=c.embeddingBaseUrl.replace(/\/+$/,'');
   return c;
 }
 function publicConfig(req){const c=effectiveConfig();const user=req?getAuthUser(req):null;return {username:c.username,baseUrl:c.baseUrl,model:c.model,embeddingModel:c.embeddingModel,embeddingBaseUrl:c.embeddingBaseUrl,hasApiKey:!!c.apiKey,hasGithubToken:!!c.githubToken,hasEmbeddingKey:!!c.embeddingApiKey,authenticated:!!user,usernameAuth:user,envManaged:Object.fromEntries(Object.entries(envNames).map(([key,env])=>[key,!!(process.env[env]||(geminiFallbacks[key]&&process.env[geminiFallbacks[key]]))]))};}

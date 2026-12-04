@@ -86,7 +86,8 @@ export function parseClassification(content) {
 }
 export async function classify(repo, readme, config, fetcher = fetch) {
   if (!config.apiKey || !config.model) throw problem('有新仓库待整理，请先配置 LLM API Key 与模型。');
-  const endpoint = config.baseUrl.endsWith('/chat/completions') ? config.baseUrl : `${config.baseUrl}/chat/completions`;
+  const base = config.baseUrl.replace(/\/+$/, '');
+  const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
   const response = await fetcher(endpoint, {
     method: 'POST', signal: AbortSignal.timeout(90000),
     headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
