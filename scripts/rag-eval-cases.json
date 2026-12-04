@@ -1,0 +1,50 @@
+[
+  {
+    "query": "用 Flask 写的个人博客后端，支持认证和评论",
+    "expected": ["blog_backend"]
+  },
+  {
+    "query": "NestJS 审批系统请假报销采购",
+    "expected": ["bmp_backend"]
+  },
+  {
+    "query": "模拟钱包与手机购物学习工具调用和持久记忆",
+    "expected": ["chat_agent_learning"]
+  },
+  {
+    "query": "依据 Apple HIG 审查跨平台 UI UX 设计",
+    "expected": ["apple-design-skill"]
+  },
+  {
+    "query": "拼豆图纸制作工具",
+    "expected": ["ai-pindou"]
+  },
+  {
+    "query": "把技术书籍 PDF 转为 Agent 可查阅的 Skill",
+    "expected": ["book-to-skill"]
+  },
+  {
+    "query": "Agent 设计模式教材 路由 规划 多 Agent",
+    "expected": ["agentic-design-patterns"]
+  },
+  {
+    "query": "JavaScript 网页元素和交互动效动画引擎",
+    "expected": ["anime"]
+  },
+  {
+    "query": "单文件 Canvas 短片 分镜动画",
+    "expected": ["animate"]
+  },
+  {
+    "query": "FastAPI 聊天 Agent Telegram RAG MCP",
+    "expected": ["chat_agent"]
+  },
+  {
+    "query": "AI 姿势参考图图库 中文版",
+    "expected": ["ai-pose-gallery-zh"]
+  },
+  {
+    "query": "建筑需求生成概念设计 CAD 图纸 3D 模型",
+    "expected": ["ai-agent-skill-architectural-concept-design"]
+  }
+]

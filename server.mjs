@@ -1,0 +1,105 @@
+/**
+ * 本地 HTTP 服务入口（仅监听 127.0.0.1）：
+ * - 校验 Host / Origin / Sec-Fetch-Site 防止跨站请求；
+ * - 管理 data/settings.json（0600 权限）与环境变量优先级；
+ * - 协调后台任务锁（job.running）与检索锁（asking），提供静态资源与 /api/* 接口。
+ */
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readFile, mkdir, chmod } from 'node:fs/promises';
+import { CATEGORIES, readJson, atomicJson, validateConfig, safeError } from './lib.mjs';
+import { RepositoryStore, USES } from './database.mjs';
+import { initializeStore } from './migration.mjs';
+import { organize, enrich } from './jobs.mjs';
+import { validateLabelPatch } from './labels.mjs';
+import { embeddingSpace, indexEmbeddings, askRepositories } from './ai.mjs';
+import { searchRepositories } from './search.mjs';
+import { getAuthUser, handleAuthRoutes, isAllowedHost, isSameOrigin } from './auth.mjs';
+const root=path.dirname(fileURLToPath(import.meta.url));
+const dataDir=process.env.DATA_DIR?path.resolve(process.env.DATA_DIR):path.join(root,'data');
+await mkdir(dataDir,{recursive:true,mode:0o700});
+await chmod(dataDir,0o700);
+const configFile=path.join(dataDir,'settings.json');let stored=await readJson(configFile,{});
+const dbFile=path.join(dataDir,'repositories.sqlite');const store=new RepositoryStore(dbFile);
+await chmod(dbFile,0o600);await initializeStore(store,dataDir,root);
+const envNames={username:'GITHUB_USERNAME',baseUrl:'LLM_BASE_URL',model:'LLM_MODEL',apiKey:'LLM_API_KEY',githubToken:'GITHUB_TOKEN',embeddingModel:'EMBEDDING_MODEL',embeddingBaseUrl:'EMBEDDING_BASE_URL',embeddingApiKey:'EMBEDDING_API_KEY'};
+const geminiFallbacks={baseUrl:'GEMINI_BASE_URL',model:'GEMINI_MODEL',apiKey:'GEMINI_API_KEY'};
+function effectiveConfig(){
+  const c={username:'maoemao',baseUrl:'https://api.openai.com/v1',model:'',apiKey:'',githubToken:'',embeddingModel:'',embeddingBaseUrl:'',embeddingApiKey:''};
+  for(const [key,env]of Object.entries(envNames)){
+    const gemEnv=geminiFallbacks[key];
+    c[key]=process.env[env]||(gemEnv&&process.env[gemEnv])||stored[key]||c[key];
+  }
+  if(!process.env.LLM_BASE_URL&&!process.env.GEMINI_BASE_URL&&!stored.baseUrl&&process.env.GEMINI_API_KEY){
+    c.baseUrl='https://generativelanguage.googleapis.com/v1beta/openai/';
+  }
+  return c;
+}
+function publicConfig(req){const c=effectiveConfig();const user=req?getAuthUser(req):null;return {username:c.username,baseUrl:c.baseUrl,model:c.model,embeddingModel:c.embeddingModel,embeddingBaseUrl:c.embeddingBaseUrl,hasApiKey:!!c.apiKey,hasGithubToken:!!c.githubToken,hasEmbeddingKey:!!c.embeddingApiKey,authenticated:!!user,usernameAuth:user,envManaged:Object.fromEntries(Object.entries(envNames).map(([key,env])=>[key,!!(process.env[env]||(geminiFallbacks[key]&&process.env[geminiFallbacks[key]]))]))};}
+let job={running:false,phase:'等待整理',total:0,skipped:0,succeeded:0,failed:0,current:'',error:null};let asking=false;
+function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);}
+function invalid(message){const e=new Error(message);e.safeMessage=message;throw e;}
+async function body(req){let content='';for await(const chunk of req){content+=chunk;if(content.length>50000)invalid('请求内容过大。');}try{return JSON.parse(content||'{}');}catch{invalid('JSON 格式无效。');}}
+function beginJob(work){job={running:true,phase:'准备处理',total:0,skipped:0,succeeded:0,failed:0,current:'',error:null,startedAt:new Date().toISOString()};Promise.resolve().then(()=>work(job)).catch(error=>{job.error=safeError(error);job.phase='本轮未完成';}).finally(()=>{job.running=false;job.current='';job.finishedAt=new Date().toISOString();});return job;}
+const server=http.createServer(async(req,res)=>{
+  const host=req.headers.host||'';if(!isAllowedHost(host))return send(res,403,{error:'不允许的访问域名。'});
+  if(!isSameOrigin(req))return send(res,403,{error:'拒绝跨站访问。'});
+  try{
+    const url=new URL(req.url,`http://${host}`),route=url.pathname,config=effectiveConfig(),account=config.username.toLowerCase();
+    if(await handleAuthRoutes(req,res,route,send,body))return;
+    const authUser=getAuthUser(req);
+    if(req.method==='GET'&&route==='/api/config')return send(res,200,publicConfig(req));
+    if(req.method==='PUT'&&route==='/api/config'){
+      if(!authUser)return send(res,401,{error:'游客仅支持浏览，请先登录后再修改配置。'});
+      if(job.running||asking)return send(res,409,{error:'处理期间请等待完成后再修改配置。'});
+      const input=await body(req),next={...stored,...validateConfig(input)};
+      next.embeddingModel=String(input.embeddingModel||'').trim().slice(0,200);
+      next.embeddingBaseUrl=String(input.embeddingBaseUrl||'').trim().replace(/\/+$/,'');
+      if(next.embeddingBaseUrl)validateConfig({...next,baseUrl:next.embeddingBaseUrl});
+      for(const key of ['apiKey','githubToken','embeddingApiKey']){if(input[key]===null)next[key]='';else if(typeof input[key]==='string'&&input[key].trim()){if(input[key].length>2000)invalid('Key 长度异常。');next[key]=input[key].trim();}}
+      await atomicJson(configFile,next);stored=next;return send(res,200,publicConfig(req));
+    }
+    if(req.method==='GET'&&route==='/api/repositories'){
+      const options=Object.fromEntries(url.searchParams);const result=store.search(account,options),stats=store.stats(account,embeddingSpace(config));
+      const choices=store.db.prepare('SELECT DISTINCT owner,language,personal_use AS personalUse FROM repositories WHERE account=?').all(account);
+      return send(res,200,{username:account,categories:CATEGORIES,uses:USES,...result,items:result.items.map(({readmeText,...r})=>r),stats,...store.getAccount(account),choices});
+    }
+    const repoMatch=route.match(/^\/api\/repositories\/(\d+)$/);
+    if(repoMatch&&req.method==='GET'){const repo=store.get(account,repoMatch[1]);return send(res,repo?200:404,repo||{error:'仓库不存在。'});}
+    if(repoMatch&&req.method==='PUT'){
+      if(!authUser)return send(res,401,{error:'游客仅支持浏览，请先登录后再保存整理。'});
+      if(!store.get(account,repoMatch[1]))return send(res,404,{error:'仓库不存在。'});
+      const input=await body(req),patch={id:Number(repoMatch[1]),...validateLabelPatch(input)};
+      if(input.notes!==undefined){if(typeof input.notes!=='string'||input.notes.length>20000)invalid('备注最多 20000 个字符。');patch.notes=input.notes;}
+      const updated=store.upsert(account,patch);return send(res,200,updated);
+    }
+    if(req.method==='GET'&&route==='/api/job')return send(res,200,job);
+    if(req.method==='POST'&&['/api/organize','/api/enrich','/api/index'].includes(route)){
+      if(!authUser)return send(res,401,{error:'游客仅支持浏览，请先登录后再执行更新任务。'});
+      if(job.running||asking)return send(res,409,{error:'已有任务正在进行，请等待完成。'});validateConfig(config);
+      const input=await body(req);const onlyIds=Array.isArray(input.ids)?input.ids.filter(Number.isSafeInteger).slice(0,10000):undefined;
+      const work=route==='/api/organize'?j=>organize({store,config,job:j}):route==='/api/enrich'?j=>enrich({store,config,job:j,onlyIds}):j=>indexEmbeddings(store,account,config,j);
+      return send(res,202,beginJob(work));
+    }
+    if(req.method==='POST'&&route==='/api/search'){
+      if(asking)return send(res,409,{error:'上一次搜索正在进行，请稍候。'});
+      const input=await body(req);asking=true;
+      const searchCfg=authUser?config:{...config,apiKey:''};
+      try{return send(res,200,await searchRepositories({store,account,query:input.query,filters:input.filters||{},config:searchCfg}));}finally{asking=false;}
+    }
+    if(req.method==='POST'&&route==='/api/ask'){
+      if(!authUser)return send(res,401,{error:'游客仅支持本地搜索，请先登录后再使用 AI 问答。'});
+      if(asking)return send(res,409,{error:'上一条问题正在回答，请稍候。'});
+      const input=await body(req);asking=true;try{return send(res,200,await askRepositories({store,account,question:input.question,filters:input.filters||{},config}));}finally{asking=false;}
+    }
+    if(req.method==='GET'&&route==='/api/export')return send(res,200,store.export());
+    const files={'/':['index.html','text/html; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};
+    if(req.method==='GET'&&files[route]){const[name,type]=files[route];return send(res,200,await readFile(path.join(root,'public',name)),type);}
+    send(res,404,{error:'页面不存在。'});
+  }catch(error){send(res,400,{error:safeError(error)});}
+});
+server.requestTimeout=30000;
+server.listen(Number(process.env.PORT||4318),'127.0.0.1',()=>console.log(`GitHub Sort Out · SQLite 已启动：http://127.0.0.1:${server.address().port}`));
+server.on('error',error=>{console.error(error.code==='EADDRINUSE'?'端口占用，请使用 PORT=4319 npm start。':`服务启动失败：${error.code}`);store.close();process.exitCode=1;});
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>{store.close();process.exit(0);}));

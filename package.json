@@ -1,0 +1,14 @@
+{
+  "name": "github-sort-out",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SQLite 仓库资料库、增量整理、混合 RAG 问答",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test"
+  }
+}

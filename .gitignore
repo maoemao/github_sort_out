@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Local credentials; keep the public configuration template
+.env
+.env.*
+!.env.example
+
+# Local database, notes, settings, embeddings and backups
+/data/*
+!/data/.gitkeep
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+
+# Personal account snapshots (optional local seed data)
+/seed.json
+/seed-readmes.json
+
+# System files and logs
+.DS_Store
+*.log
