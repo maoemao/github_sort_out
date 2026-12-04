@@ -140,14 +140,14 @@ test('相邻同章节片段自动扩展，且引用校验失败后自动触发�
   }
 });
 
-test('embedTexts 兼容省略 index 字段的 Embedding 响应（如 Gemini OpenAI 兼容接口）', async () => {
+test('embedTexts 兼容省略 index 或批量全部返回 index:0 的响应（Gemini OpenAI 兼容接口）', async () => {
   const vectors = await embedTexts(
     ['a', 'b'],
     { ...config, embeddingModel: 'gemini-embedding-001' },
     async (_url, req) => {
       const body = JSON.parse(req.body);
       assert.equal(body.dimensions, 768);
-      return Response.json({ data: [{ embedding: [3, 4] }, { embedding: [0, 5] }] });
+      return Response.json({ data: [{ index: 0, embedding: [3, 4] }, { index: 0, embedding: [0, 5] }] });
     },
   );
   assert.deepEqual(vectors, [[0.6, 0.8], [0, 1]]);
