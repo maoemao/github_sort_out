@@ -71,8 +71,8 @@ export async function embedTexts(texts,config,fetcher=fetch) {
   if(!response.ok)fail(`Embedding 请求失败（HTTP ${response.status}），请检查模型是否支持此接口。`);
   const data=await response.json();
   const rawRows=Array.isArray(data.data)?data.data:[];
-  // Google Gemini 等部分 OpenAI 兼容接口不返回 index 字段，按返回顺序处理；有 index 时按 index 排序校验。
-  const hasIndex=rawRows.some(r=>r&&r.index!==undefined);
+  // Google Gemini 等部分 OpenAI 兼容接口省略 index 或返回 null，按返回顺序处理；有整数 index 时按 index 排序校验。
+  const hasIndex=rawRows.some(r=>r&&Number.isInteger(r.index));
   const rows=hasIndex?rawRows.slice().sort((a,b)=>a.index-b.index):rawRows;
   if(rows.length!==texts.length||rows.some((r,i)=>(hasIndex&&r.index!==i)||!Array.isArray(r?.embedding)||!r.embedding.length||r.embedding.some(n=>!Number.isFinite(n))))fail('Embedding 服务返回的向量数量或格式无效。');
   if(new Set(rows.map(r=>r.embedding.length)).size!==1)fail('Embedding 向量维度不一致。');return rows.map(r=>normalizeVector(r.embedding));
