@@ -1,0 +1,46 @@
+name: Deploy github_sort_out to github.tonyzou.biz
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          PORT="${VPS_PORT:-22}"
+          ssh-keyscan -p "$PORT" "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync project files and restart service
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          DEPLOY_DIR: /opt/github-sort-out
+        run: |
+          PORT="${VPS_PORT:-22}"
+          ssh -p "$PORT" "${VPS_USER}@${VPS_HOST}" "mkdir -p ${DEPLOY_DIR}"
+
+          rsync -avz --delete \
+            -e "ssh -p ${PORT}" \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.env' \
+            --exclude='data/' \
+            ./ "${VPS_USER}@${VPS_HOST}:${DEPLOY_DIR}/"
+
+          ssh -p "$PORT" "${VPS_USER}@${VPS_HOST}" \
+            "sudo systemctl restart github-sort-out && sudo systemctl is-active github-sort-out"
