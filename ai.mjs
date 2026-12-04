@@ -65,10 +65,16 @@ export async function embedTexts(texts,config,fetcher=fetch) {
   if (!config.embeddingModel) fail('请先配置 Embedding 模型。');
   const key=config.embeddingApiKey||config.apiKey;if(!key)fail('请先配置 Embedding Key 或 LLM Key。');
   const root=(config.embeddingBaseUrl || apiRoot(config)).replace(/\/+$/,'').replace(/\/embeddings$/,'');
-  const response=await fetcher(`${root}/embeddings`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:config.embeddingModel,input:texts}),signal:AbortSignal.timeout(90000)});
+  const payload={model:config.embeddingModel,input:texts};
+  if(/gemini-embedding/i.test(config.embeddingModel))payload.dimensions=768;
+  const response=await fetcher(`${root}/embeddings`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(90000)});
   if(!response.ok)fail(`Embedding 请求失败（HTTP ${response.status}），请检查模型是否支持此接口。`);
-  const data=await response.json();const rows=(data.data||[]).slice().sort((a,b)=>a.index-b.index);
-  if(rows.length!==texts.length||rows.some((r,i)=>r.index!==i||!Array.isArray(r.embedding)||!r.embedding.length||r.embedding.some(n=>!Number.isFinite(n))))fail('Embedding 服务返回的向量数量或格式无效。');
+  const data=await response.json();
+  const rawRows=Array.isArray(data.data)?data.data:[];
+  // Google Gemini 等部分 OpenAI 兼容接口不返回 index 字段，按返回顺序处理；有 index 时按 index 排序校验。
+  const hasIndex=rawRows.some(r=>r&&r.index!==undefined);
+  const rows=hasIndex?rawRows.slice().sort((a,b)=>a.index-b.index):rawRows;
+  if(rows.length!==texts.length||rows.some((r,i)=>(hasIndex&&r.index!==i)||!Array.isArray(r?.embedding)||!r.embedding.length||r.embedding.some(n=>!Number.isFinite(n))))fail('Embedding 服务返回的向量数量或格式无效。');
   if(new Set(rows.map(r=>r.embedding.length)).size!==1)fail('Embedding 向量维度不一致。');return rows.map(r=>normalizeVector(r.embedding));
 }
 /** 将向量 L2 归一化为单位向量，统一相似度尺度。 */
