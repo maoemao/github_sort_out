@@ -5,7 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { RepositoryStore, chunkMarkdown, tokenizeForFts } from '../database.mjs';
-import { askRepositories, normalizeVector } from '../ai.mjs';
+import { askRepositories, normalizeVector, embedTexts } from '../ai.mjs';
 
 const config = {
   username: 'maoemao',
@@ -138,6 +138,19 @@ test('相邻同章节片段自动扩展，且引用校验失败后自动触发�
   } finally {
     store.close();
   }
+});
+
+test('embedTexts 兼容省略 index 字段的 Embedding 响应（如 Gemini OpenAI 兼容接口）', async () => {
+  const vectors = await embedTexts(
+    ['a', 'b'],
+    { ...config, embeddingModel: 'gemini-embedding-001' },
+    async (_url, req) => {
+      const body = JSON.parse(req.body);
+      assert.equal(body.dimensions, 768);
+      return Response.json({ data: [{ embedding: [3, 4] }, { embedding: [0, 5] }] });
+    },
+  );
+  assert.deepEqual(vectors, [[0.6, 0.8], [0, 1]]);
 });
 
 test('旧版 chunk_fts(text) 数据库自动无损升级为 (meta, body)，保留既有向量', async () => {
