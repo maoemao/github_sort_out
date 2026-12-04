@@ -71,10 +71,11 @@ export async function embedTexts(texts,config,fetcher=fetch) {
   if(!response.ok)fail(`Embedding 请求失败（HTTP ${response.status}），请检查模型是否支持此接口。`);
   const data=await response.json();
   const rawRows=Array.isArray(data.data)?data.data:[];
-  // Google Gemini 等部分 OpenAI 兼容接口省略 index 或返回 null，按返回顺序处理；有整数 index 时按 index 排序校验。
-  const hasIndex=rawRows.some(r=>r&&Number.isInteger(r.index));
-  const rows=hasIndex?rawRows.slice().sort((a,b)=>a.index-b.index):rawRows;
-  if(rows.length!==texts.length||rows.some((r,i)=>(hasIndex&&r.index!==i)||!Array.isArray(r?.embedding)||!r.embedding.length||r.embedding.some(n=>!Number.isFinite(n))))fail('Embedding 服务返回的向量数量或格式无效。');
+  // 仅当所有条目都带有互不相同的整数 index 时按 index 排序校验；
+  // 兼容 Gemini OpenAI 接口批量请求时省略 index、返回 null 或全部返回 index:0 的已知行为。
+  const hasDistinctIndex=rawRows.length>0&&rawRows.every(r=>r&&Number.isInteger(r.index))&&new Set(rawRows.map(r=>r.index)).size===rawRows.length;
+  const rows=hasDistinctIndex?rawRows.slice().sort((a,b)=>a.index-b.index):rawRows;
+  if(rows.length!==texts.length||rows.some((r,i)=>(hasDistinctIndex&&r.index!==i)||!Array.isArray(r?.embedding)||!r.embedding.length||r.embedding.some(n=>!Number.isFinite(n))))fail('Embedding 服务返回的向量数量或格式无效。');
   if(new Set(rows.map(r=>r.embedding.length)).size!==1)fail('Embedding 向量维度不一致。');return rows.map(r=>normalizeVector(r.embedding));
 }
 /** 将向量 L2 归一化为单位向量，统一相似度尺度。 */
