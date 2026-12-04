@@ -4,7 +4,9 @@
  * - 管理 data/settings.json（0600 权限）与环境变量优先级；
  * - 协调后台任务锁（job.running）与检索锁（asking），提供静态资源与 /api/* 接口。
  */
+import dns from 'node:dns';
 import http from 'node:http';
+dns.setDefaultResultOrder('ipv4first');
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile, mkdir, chmod } from 'node:fs/promises';

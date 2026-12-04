@@ -67,7 +67,16 @@ export async function embedTexts(texts,config,fetcher=fetch) {
   const root=(config.embeddingBaseUrl || apiRoot(config)).replace(/\/+$/,'').replace(/\/embeddings$/,'');
   const payload={model:config.embeddingModel,input:texts};
   if(/gemini-embedding/i.test(config.embeddingModel))payload.dimensions=768;
-  const response=await fetcher(`${root}/embeddings`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(90000)});
+  const delays=fetcher===fetch?[2000,5000]:[0];
+  let response;
+  for(let attempt=0;attempt<=delays.length;attempt++){
+    response=await fetcher(`${root}/embeddings`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(90000)});
+    if((response.status===429||response.status===503)&&attempt<delays.length){
+      if(delays[attempt])await new Promise(r=>setTimeout(r,delays[attempt]));
+      continue;
+    }
+    break;
+  }
   if(!response.ok)fail(`Embedding 请求失败（HTTP ${response.status}），请检查模型是否支持此接口。`);
   const data=await response.json();
   const rawRows=Array.isArray(data.data)?data.data:[];
