@@ -5,6 +5,7 @@
  * - 配置完整时走 RAG，并将语义召回与字面匹配仓库合并去重；模型异常时安全降级为本地搜索。
  */
 import { askRepositories } from './ai.mjs';
+import { logError } from './logger.mjs';
 
 // 一个入口负责选择检索模式；无 Key 的路径不触碰聊天或 Embedding 服务。
 export async function searchRepositories({store,account,query,filters={},config={},ask=askRepositories}) {
@@ -23,8 +24,9 @@ export async function searchRepositories({store,account,query,filters={},config=
       if(seen.has(id))continue;const repo=store.get(account,id);if(repo){seen.add(id);items.push(repo);}
     }
     return {...result,query,items,total:items.length,engine:'rag',mode:result.mode.includes('向量')?'Hybrid RAG · 全文 + 向量':'RAG · 全文检索（未启用向量）'};
-  }catch{
-    // 不回显服务异常，避免服务商错误内容夹带 Key 或其他请求资料。
+  }catch(error){
+    // 不回显服务异常，避免服务商错误内容夹带 Key 或其他请求资料；服务端日志做脱敏记录便于排障。
+    logError('search.rag','RAG 检索异常，已自动降级为本地搜索',{query:query.slice(0,200),detail:error?.safeMessage||error?.message});
     return plain('模型服务暂不可用，已自动降级为本地搜索。');
   }
 }

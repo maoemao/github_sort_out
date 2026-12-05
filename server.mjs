@@ -18,10 +18,12 @@ import { validateLabelPatch } from './labels.mjs';
 import { embeddingSpace, indexEmbeddings, askRepositories } from './ai.mjs';
 import { searchRepositories } from './search.mjs';
 import { getAuthUser, handleAuthRoutes, isAllowedHost, isSameOrigin } from './auth.mjs';
+import { initLogger, logError, readRecentLogs } from './logger.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const dataDir=process.env.DATA_DIR?path.resolve(process.env.DATA_DIR):path.join(root,'data');
 await mkdir(dataDir,{recursive:true,mode:0o700});
 await chmod(dataDir,0o700);
+initLogger({logDir:path.join(dataDir,'logs'),retentionDays:Number(process.env.LOG_RETENTION_DAYS||3)});
 const configFile=path.join(dataDir,'settings.json');let stored=await readJson(configFile,{});
 const dbFile=path.join(dataDir,'repositories.sqlite');const store=new RepositoryStore(dbFile);
 await chmod(dbFile,0o600);await initializeStore(store,dataDir,root);
@@ -45,7 +47,7 @@ let job={running:false,phase:'等待整理',total:0,skipped:0,succeeded:0,failed
 function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);}
 function invalid(message){const e=new Error(message);e.safeMessage=message;throw e;}
 async function body(req){let content='';for await(const chunk of req){content+=chunk;if(content.length>50000)invalid('请求内容过大。');}try{return JSON.parse(content||'{}');}catch{invalid('JSON 格式无效。');}}
-function beginJob(work){job={running:true,phase:'准备处理',total:0,skipped:0,succeeded:0,failed:0,current:'',error:null,startedAt:new Date().toISOString()};Promise.resolve().then(()=>work(job)).catch(error=>{job.error=safeError(error);job.phase='本轮未完成';}).finally(()=>{job.running=false;job.current='';job.finishedAt=new Date().toISOString();});return job;}
+function beginJob(work,name='job'){job={running:true,phase:'准备处理',total:0,skipped:0,succeeded:0,failed:0,current:'',error:null,startedAt:new Date().toISOString()};Promise.resolve().then(()=>work(job)).catch(error=>{job.error=safeError(error);job.phase='本轮未完成';logError('job',job.error,{task:name,current:job.current,detail:error?.message,code:error?.code});}).finally(()=>{job.running=false;job.current='';job.finishedAt=new Date().toISOString();});return job;}
 const server=http.createServer(async(req,res)=>{
   const host=req.headers.host||'';if(!isAllowedHost(host))return send(res,403,{error:'不允许的访问域名。'});
   if(!isSameOrigin(req))return send(res,403,{error:'拒绝跨站访问。'});
@@ -84,7 +86,7 @@ const server=http.createServer(async(req,res)=>{
       if(job.running||asking)return send(res,409,{error:'已有任务正在进行，请等待完成。'});validateConfig(config);
       const input=await body(req);const onlyIds=Array.isArray(input.ids)?input.ids.filter(Number.isSafeInteger).slice(0,10000):undefined;
       const work=route==='/api/organize'?j=>organize({store,config,job:j}):route==='/api/enrich'?j=>enrich({store,config,job:j,onlyIds}):j=>indexEmbeddings(store,account,config,j);
-      return send(res,202,beginJob(work));
+      return send(res,202,beginJob(work,route));
     }
     if(req.method==='POST'&&route==='/api/search'){
       if(asking)return send(res,409,{error:'上一次搜索正在进行，请稍候。'});
@@ -97,11 +99,19 @@ const server=http.createServer(async(req,res)=>{
       if(asking)return send(res,409,{error:'上一条问题正在回答，请稍候。'});
       const input=await body(req);asking=true;try{return send(res,200,await askRepositories({store,account,question:input.question,filters:input.filters||{},config}));}finally{asking=false;}
     }
+    if(req.method==='GET'&&route==='/api/logs'){
+      if(!authUser)return send(res,401,{error:'请先登录后再查看服务端日志。'});
+      const limit=Number(url.searchParams.get('limit')||100);
+      return send(res,200,{retentionDays:Number(process.env.LOG_RETENTION_DAYS||3),items:readRecentLogs({limit})});
+    }
     if(req.method==='GET'&&route==='/api/export')return send(res,200,store.export());
     const files={'/':['index.html','text/html; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};
     if(req.method==='GET'&&files[route]){const[name,type]=files[route];return send(res,200,await readFile(path.join(root,'public',name)),type);}
     send(res,404,{error:'页面不存在。'});
-  }catch(error){send(res,400,{error:safeError(error)});}
+  }catch(error){
+    logError('http',safeError(error),{method:req.method,route:req.url,detail:error?.message,code:error?.code});
+    send(res,400,{error:safeError(error)});
+  }
 });
 server.requestTimeout=30000;
 server.listen(Number(process.env.PORT||4318),'127.0.0.1',()=>console.log(`GitHub Sort Out · SQLite 已启动：http://127.0.0.1:${server.address().port}`));
