@@ -1,5 +1,9 @@
 # GitHub Sort Out · SQLite + RAG
 
+<p align="center">
+  <img src="./docs/images/dashboard.png" width="92%" alt="GitHub Sort Out AI 仓库资料库" />
+</p>
+
 本地仓库资料库：GitHub 数据、分类、README、详细说明、个人用途、备注与检索片段均保存到 SQLite。点击整理只处理新增和失败项，已整理项不重复调用模型。
 
 ## 启动
