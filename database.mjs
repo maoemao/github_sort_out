@@ -191,17 +191,52 @@ export class RepositoryStore {
     if (existing?.content_hash === hash) return r;
     this.db.prepare('DELETE FROM repository_fts WHERE rowid=?').run(pk);
     this.db.prepare('INSERT INTO repository_fts(rowid,search_text) VALUES(?,?)').run(pk,text);
-    this.db.prepare('DELETE FROM chunk_fts WHERE rowid IN (SELECT id FROM chunks WHERE repo_pk=?)').run(pk);
-    this.db.prepare('DELETE FROM chunks WHERE repo_pk=?').run(pk);
     const heading = `${r.fullName}\n${r.url}\n主题：${r.categories.join('、')}\n个人用途：${r.personalUses.join('、') || '未标记'}\n备注：${r.notes}\n`;
+    const readmeHeading = `${r.fullName}\n${r.url}\n`;
     const metaText = `${r.fullName} ${(r.categories || []).join(' ')} ${(r.personalUses || []).join(' ')} ${r.notes} ${(r.topics || []).join(' ')} ${(r.tags || []).join(' ')}`;
-    const body = [r.description,r.summary,r.detailedDescription,...(r.features || []),...(r.useCases || []),...(r.techStack || []),...(r.limitations || []),(r.tags || []).join(' '),(r.topics || []).join(' '),r.readmeText].filter(Boolean).join('\n\n');
-    const parts = chunkMarkdown(body || r.name);
-    for (const [i, part] of (parts.length ? parts : [{ heading: '', content: r.name }]).entries()) {
+    // 将「元信息 + 中文详细说明 + 备注」与「原始 README」拆开切片，并按切片文本复用旧 chunk.id，
+    // 这样改备注、改分类或补全详细说明时，几十条未变的 README 原始切片向量可直接保留，无需全部重算。
+    const profileBody = [r.description,r.summary,r.detailedDescription,...(r.features || []),...(r.useCases || []),...(r.techStack || []),...(r.limitations || []),(r.tags || []).join(' '),(r.topics || []).join(' ')].filter(Boolean).join('\n\n');
+    const profileParts = chunkMarkdown(profileBody || r.name);
+    const readmeParts = r.readmeText ? chunkMarkdown(r.readmeText) : [];
+    const desired = [];
+    for (const part of (profileParts.length ? profileParts : [{ heading: '', content: r.name }])) {
       const sectionLine = part.heading ? `章节：${part.heading}\n` : '';
-      const chunk = heading + sectionLine + part.content;
-      const insertion = this.db.prepare('INSERT INTO chunks(repo_pk,ordinal,heading,text) VALUES(?,?,?,?)').run(pk,i,part.heading,chunk);
-      this.db.prepare('INSERT INTO chunk_fts(rowid,meta,body) VALUES(?,?,?)').run(Number(insertion.lastInsertRowid),tokenizeForFts(`${metaText} ${part.heading}`),tokenizeForFts(part.content));
+      desired.push({ heading: part.heading, text: heading + sectionLine + part.content, body: part.content });
+    }
+    for (const part of readmeParts) {
+      const sectionLine = part.heading ? `章节：${part.heading}\n` : '';
+      desired.push({ heading: part.heading, text: readmeHeading + sectionLine + part.content, body: part.content });
+    }
+    const oldRows = this.db.prepare('SELECT id, text FROM chunks WHERE repo_pk=? ORDER BY ordinal').all(pk);
+    const reusable = new Map();
+    for (const row of oldRows) {
+      const list = reusable.get(row.text) || [];
+      list.push(row.id);
+      reusable.set(row.text, list);
+    }
+    const updateChunk = this.db.prepare('UPDATE chunks SET ordinal=?, heading=? WHERE id=?');
+    const insertChunk = this.db.prepare('INSERT INTO chunks(repo_pk,ordinal,heading,text) VALUES(?,?,?,?)');
+    const deleteFts = this.db.prepare('DELETE FROM chunk_fts WHERE rowid=?');
+    const insertFts = this.db.prepare('INSERT INTO chunk_fts(rowid,meta,body) VALUES(?,?,?)');
+    for (const [i, item] of desired.entries()) {
+      const pool = reusable.get(item.text);
+      let chunkId;
+      if (pool && pool.length) {
+        chunkId = pool.shift();
+        updateChunk.run(i, item.heading, chunkId);
+        deleteFts.run(chunkId);
+      } else {
+        chunkId = Number(insertChunk.run(pk, i, item.heading, item.text).lastInsertRowid);
+      }
+      insertFts.run(chunkId, tokenizeForFts(`${metaText} ${item.heading}`), tokenizeForFts(item.body));
+    }
+    const deleteChunk = this.db.prepare('DELETE FROM chunks WHERE id=?');
+    for (const ids of reusable.values()) {
+      for (const staleId of ids) {
+        deleteFts.run(staleId);
+        deleteChunk.run(staleId);
+      }
     }
     return r;
   }

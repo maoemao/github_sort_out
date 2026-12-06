@@ -1,0 +1,28 @@
+[
+  {
+    "id": "ui-design-draft",
+    "query": "UI设计稿",
+    "description": "查找用于制作、参考或导出 UI 界面设计稿与设计规范的核心仓库",
+    "tier1": [
+      "openpencil",
+      "screenbench",
+      "ai-design-skills",
+      "open-artifact",
+      "-app-design-style",
+      "awesome-design-md"
+    ],
+    "tier2": [
+      "stitch-skills",
+      "ui_skills",
+      "apple-design-skill",
+      "material-design-3-ui-skill",
+      "astryx"
+    ],
+    "noise": [
+      "gstack",
+      "papermorph",
+      "ai-agent-skill-architectural-concept-design",
+      "system-design-notes"
+    ]
+  }
+]

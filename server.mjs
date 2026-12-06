@@ -157,6 +157,25 @@ const server=http.createServer(async(req,res)=>{
       const work=route==='/api/organize'?(j,sig)=>organize({store,config,job:j,signal:sig}):route==='/api/enrich'?(j,sig)=>enrich({store,config,job:j,onlyIds,signal:sig}):(j,sig)=>indexEmbeddings(store,account,config,j,undefined,sig);
       return send(res,202,beginJob(work,route));
     }
+    if(req.method==='POST'&&route==='/api/search/stream'){
+      if(asking)return send(res,409,{error:'上一次搜索正在进行，请稍候。'});
+      const input=await body(req);asking=true;
+      const busyLocal=job.running&&isLocalBaseUrl(config.baseUrl);
+      const searchCfg=authUser&&!busyLocal?config:{...config,apiKey:'',model:''};
+      req.setTimeout?.(0);res.setTimeout?.(0);
+      res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no','X-Content-Type-Options':'nosniff'});
+      const emit=(event,payload)=>{if(!res.writableEnded)res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);};
+      try{
+        const resData=await searchRepositories({store,account,query:input.query,filters:input.filters||{},config:searchCfg,onTrace:t=>emit('trace',t)});
+        if(busyLocal&&resData.engine==='local')resData.warnings=['本地模型正在后台处理任务，本次已自动使用 SQLite 极速检索。'];
+        emit('result',resData);
+      }catch(error){
+        emit('error',{error:safeError(error)});
+      }finally{
+        asking=false;if(!res.writableEnded)res.end();
+      }
+      return;
+    }
     if(req.method==='POST'&&route==='/api/search'){
       if(asking)return send(res,409,{error:'上一次搜索正在进行，请稍候。'});
       const input=await body(req);asking=true;

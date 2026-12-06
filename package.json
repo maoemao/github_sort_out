@@ -10,6 +10,8 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
     "dev": "node --watch --env-file-if-exists=.env server.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "eval": "node scripts/eval-rag.mjs",
+    "eval:live": "node --env-file-if-exists=.env scripts/eval-live-rag.mjs"
   }
 }

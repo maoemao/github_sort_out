@@ -51,20 +51,21 @@ export function buildReadmeDigest(text, maxHead = 1500) {
   const head = clean.slice(0, maxHead).trim();
   return headings.length ? `【README 标题大纲】\n${headings.join('\n')}\n\n【开头内容摘录】\n${head}` : head;
 }
-/** 构造 Ollama 原生 /api/chat 请求地址与 8G 内存防 Swap / 防死循环发热参数。 */
-export function buildLocalChatRequest(baseUrl, model, messages, { stream = true, json = true, numPredict = 900 } = {}) {
+/** 构造 Ollama 原生 /api/chat 请求地址与 8G 内存防 Swap / 防死循环发热参数；支持 JSON Schema 受限解码。 */
+export function buildLocalChatRequest(baseUrl, model, messages, { stream = true, json = true, jsonSchema = null, numPredict = 900, numCtx = 2048 } = {}) {
   if (isOllamaBaseUrl(baseUrl)) {
     const origin = new URL(String(baseUrl).trim()).origin;
+    const format = jsonSchema || (json ? 'json' : undefined);
     return {
       endpoint: `${origin}/api/chat`,
       body: {
         model,
         messages,
         stream,
-        ...(json ? { format: 'json' } : {}),
+        ...(format ? { format } : {}),
         think: false,
         keep_alive: '15s',
-        options: { num_ctx: 2048, num_predict: numPredict, temperature: 0.15, repeat_penalty: 1.15 },
+        options: { num_ctx: numCtx, num_predict: numPredict, temperature: 0.15, repeat_penalty: 1.15 },
       },
     };
   }

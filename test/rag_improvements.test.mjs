@@ -5,7 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { RepositoryStore, chunkMarkdown, tokenizeForFts } from '../database.mjs';
-import { askRepositories, normalizeVector, embedTexts, modelText, parseDetailsMarkdown } from '../ai.mjs';
+import { askRepositories, normalizeVector, embedTexts, modelText, parseDetailsMarkdown, parseJsonLenient, parseRerankOutput } from '../ai.mjs';
 import { isLocalBaseUrl, classify, discoverLocalModels, readChatResponse, stripThinkTags, buildReadmeDigest, buildLocalChatRequest } from '../lib.mjs';
 import { searchRepositories } from '../search.mjs';
 import { getAuthUser } from '../auth.mjs';
@@ -336,6 +336,59 @@ test('parseDetailsMarkdown 按固定 Markdown 标题拆分为 5 个结构化字�
   assert.deepEqual(parsed.limitations, ['仅支持公开仓库']);
 });
 
+test('askRepositories 通过 onTrace 实时输出 7 步白盒执行轨迹', async () => {
+  const store = new RepositoryStore(':memory:');
+  try {
+    store.upsert('maoemao', baseRepo(1, { summary: '白盒追踪示例仓库' }));
+    const snapshots = [];
+    let calls = 0;
+    const result = await askRepositories({
+      store,
+      account: 'maoemao',
+      question: '白盒追踪',
+      config: { ...config, embeddingModel: '' },
+      onTrace: t => snapshots.push(t.map(s => s.stage)),
+      chat: async () => (++calls === 1 ? JSON.stringify({ terms: ['白盒追踪'], filters: {} }) : JSON.stringify({ answer: '命中 [1]', sourceIds: [1] })),
+    });
+    assert.ok(snapshots.length >= 6);
+    assert.deepEqual(result.trace.map(s => s.stage), ['plan', 'filter', 'lexical', 'vector', 'fusion', 'generate', 'guardrail']);
+    assert.equal(result.trace.at(-1).status, 'done');
+  } finally {
+    store.close();
+  }
+});
+
+test('候选仓库超过 6 个时自动触发两阶段大模型目录重排，淘汰弱相关项并记录轨迹', async () => {
+  const store = new RepositoryStore(':memory:');
+  try {
+    for (let i = 1; i <= 8; i++) {
+      store.upsert('maoemao', baseRepo(i, { name: `design-${i}`, summary: `设计工具合集第 ${i} 号` }));
+    }
+    let calls = 0;
+    const result = await askRepositories({
+      store,
+      account: 'maoemao',
+      question: '设计工具',
+      config: { ...config, embeddingModel: '' },
+      chat: async () => {
+        calls++;
+        if (calls === 1) return JSON.stringify({ terms: ['设计工具'], filters: {} });
+        if (calls === 2) return JSON.stringify({ selected: [7, 8], reason: '仅 7 和 8 最符合需求' });
+        return JSON.stringify({ answer: '最推荐 [1] 和 [2]', sourceIds: [resultIds()[0], resultIds()[1]] });
+      },
+    });
+    function resultIds() { return [7, 8]; }
+    assert.equal(calls, 3);
+    assert.ok(result.trace.some(s => s.stage === 'rerank' && s.status === 'done'));
+    const rerankTrace = result.trace.find(s => s.stage === 'rerank');
+    assert.deepEqual(rerankTrace.detail.keptRepos, ['design-7', 'design-8']);
+    assert.equal(rerankTrace.detail.droppedRepos.length, 6);
+    assert.deepEqual(result.candidates.slice(0, 2).map(c => c.repoId), [7, 8]);
+  } finally {
+    store.close();
+  }
+});
+
 test('旧版 chunk_fts(text) 数据库自动无损升级为 (meta, body)，保留既有向量', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'rag-upgrade-test-'));
   const file = path.join(dir, 'legacy.sqlite');
@@ -379,5 +432,154 @@ test('旧版 chunk_fts(text) 数据库自动无损升级为 (meta, body)，保�
     raw?.close();
     store?.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('JSON 容错自愈与 rerank 兜底提取：修复中文引号误闭合、忽略尾部废话并支持 Ollama JSON Schema', () => {
+  // 真实线上翻车样本：reason 末尾用了中文右引号 `”` 且 `}` 后附带了额外废话
+  const brokenRaw = '{"selected":[2,5,13,4,6,8,9,7],"reason":"优先选 Material/Apple/HIG/UI 规范库；兼顾游戏 UI 及通用工作流。”}。注意：原目录中第 9、7 项描述为“其他”或"';
+  const parsed = parseJsonLenient(brokenRaw);
+  assert.equal(parsed.repaired, true);
+  assert.deepEqual(parsed.data.selected, [2, 5, 13, 4, 6, 8, 9, 7]);
+  assert.match(parsed.data.reason, /Material/);
+
+  // 即使 reason 被截断导致整个 JSON 不闭合，parseRerankOutput 依然能兜底保住 selected 编号
+  const truncatedRaw = '{"selected":[1, 3, 8],"reason":"优先选择核心 UI 设计稿仓库，淘汰无关的';
+  const recovered = parseRerankOutput(truncatedRaw);
+  assert.equal(recovered.repaired, true);
+  assert.deepEqual(recovered.selected, [1, 3, 8]);
+
+  // Ollama 原生请求支持传入 JSON Schema 作为 format
+  const schema = { type: 'object', properties: { selected: { type: 'array', items: { type: 'integer' } } }, required: ['selected'] };
+  const req = buildLocalChatRequest('http://127.0.0.1:11434/v1', 'qwen3.5:4b', [{ role: 'user', content: 'hi' }], { jsonSchema: schema });
+  assert.deepEqual(req.body.format, schema);
+});
+
+test('searchRepositories 将 AI 筛查结果与数据库补充结果分层排序并打标（双命中同时带数据库标记）', async () => {
+  const store = new RepositoryStore(':memory:');
+  try {
+    store.upsert('maoemao', baseRepo(1, { name: 'ai-and-db', summary: 'UI设计稿 规范库' }));
+    store.upsert('maoemao', baseRepo(2, { name: 'ai-only', summary: '界面视觉原型工具' }));
+    store.upsert('maoemao', baseRepo(3, { name: 'db-only', summary: 'UI设计稿 历史归档' }));
+    store.upsert('maoemao', baseRepo(4, { name: 'rrf-tail', summary: '其他前端组件' }));
+
+    const res = await searchRepositories({
+      store,
+      account: 'maoemao',
+      query: 'UI设计稿',
+      config,
+      ask: async () => ({
+        answer: '推荐使用 [1] 和 [2]。',
+        sources: [
+          { number: 1, repoId: 2, name: 'ai-only', used: true },
+          { number: 2, repoId: 1, name: 'ai-and-db', used: false },
+        ],
+        candidates: [
+          { repoId: 2, name: 'ai-only', matchedBy: ['向量'], similarity: 0.82, inContext: true, usedInAnswer: true, reranked: true },
+          { repoId: 1, name: 'ai-and-db', matchedBy: ['全文', '向量'], similarity: 0.75, inContext: true, usedInAnswer: false, reranked: true },
+          { repoId: 4, name: 'rrf-tail', matchedBy: ['向量'], similarity: 0.41, inContext: false, usedInAnswer: false, reranked: false },
+        ],
+        mode: 'SQLite 筛选 + 全文 + 向量 RAG',
+        warnings: [],
+      }),
+    });
+
+    assert.equal(res.aiCount, 2);
+    assert.equal(res.dbCount, 2);
+    assert.deepEqual(res.items.map(r => r.id), [2, 1, 3, 4]);
+    // 前 2 条为 AI 筛查组：repo 2 仅 AI 命中，repo 1 同时命中数据库
+    assert.equal(res.items[0]._match.group, 'ai');
+    assert.equal(res.items[0]._match.aiPicked, true);
+    assert.equal(res.items[0]._match.dbMatched, false);
+    assert.equal(res.items[1]._match.group, 'ai');
+    assert.equal(res.items[1]._match.aiPicked, true);
+    assert.equal(res.items[1]._match.dbMatched, true);
+    // 后 2 条全为数据库补充组，均带 db 标记，且关键词精确命中的 repo 3 排在 repo 4 前面
+    assert.equal(res.items[2]._match.group, 'db');
+    assert.equal(res.items[2]._match.dbMatched, true);
+    assert.equal(res.items[3]._match.group, 'db');
+    assert.equal(res.items[3]._match.dbMatched, true);
+  } finally {
+    store.close();
+  }
+});
+
+test('sourceIds 兼容 1-based 序号自动映射真实 repoId，且多次生成尝试各自保留独立轨迹步骤', async () => {
+  const store = new RepositoryStore(':memory:');
+  try {
+    store.upsert('maoemao', baseRepo(900001, { name: 'design-a', summary: 'UI设计稿 规范库 A' }));
+    store.upsert('maoemao', baseRepo(900002, { name: 'design-b', summary: 'UI设计稿 规范库 B' }));
+
+    // 1) 模型把序号 [1, 2] 填进 sourceIds，自动映射到真实 repoId 900001 / 900002
+    let stepCalls = 0;
+    const okRes = await askRepositories({
+      store,
+      account: 'maoemao',
+      question: 'UI设计稿',
+      config: { ...config, embeddingModel: '' },
+      chat: async () => ++stepCalls === 1
+        ? JSON.stringify({ terms: ['UI设计稿'], filters: {} })
+        : JSON.stringify({ answer: '推荐 [1] 和 [2]。', sourceIds: [1, 2] }),
+    });
+    assert.equal(okRes.sources.filter(s => s.used).length, 2);
+
+    // 2) 两次均校验失败时，trace 完整保留第 1 次和第 2 次两次独立的 generate 步骤与各自原始输出
+    let failCalls = 0;
+    let latestTrace = [];
+    await assert.rejects(askRepositories({
+      store,
+      account: 'maoemao',
+      question: 'UI设计稿',
+      config: { ...config, embeddingModel: '' },
+      onTrace: t => { latestTrace = t; },
+      chat: async () => {
+        failCalls++;
+        if (failCalls === 1) return JSON.stringify({ terms: ['UI设计稿'], filters: {} });
+        if (failCalls === 2) return JSON.stringify({ answer: '第一次越界 [9]', sourceIds: [1] });
+        return JSON.stringify({ answer: '第二次仍越界 [8]', sourceIds: [1] });
+      },
+    }));
+    const genSteps = latestTrace.filter(s => s.stage === 'generate');
+    assert.equal(genSteps.length, 2);
+    assert.equal(genSteps[0].status, 'error');
+    assert.match(genSteps[0].detail.rawOutput, /第一次越界/);
+    assert.ok(genSteps[0].detail.feedbackSent);
+    assert.equal(genSteps[1].status, 'error');
+    assert.match(genSteps[1].detail.rawOutput, /第二次仍越界/);
+  } finally {
+    store.close();
+  }
+});
+
+test('切片级向量复用：补全详细说明或修改备注时，未变化的原始 README 切片直接保留旧向量不重算', async () => {
+  const store = new RepositoryStore(':memory:');
+  try {
+    const readmeText = [
+      '# Section A', 'Alpha content '.repeat(35),
+      '## Section B', 'Beta content '.repeat(35),
+      '## Section C', 'Gamma content '.repeat(35),
+    ].join('\n\n');
+    store.upsert('maoemao', baseRepo(77, { name: 'chunk-reuse', summary: '原始摘要', readmeText }));
+    const initialChunks = store.chunks('maoemao');
+    assert.ok(initialChunks.length >= 4, `expected >= 4 chunks, got ${initialChunks.length}`);
+    store.saveEmbeddings('sp-reuse', initialChunks.map(c => ({ ...c, vector: [1, 0] })));
+    assert.equal(store.missingEmbeddings('maoemao', 'sp-reuse').length, 0);
+
+    // 修改备注 + 补全详细说明，README 原文不变
+    store.upsert('maoemao', {
+      id: 77,
+      notes: '新增个人备注',
+      detailedDescription: '这是补全后的中文详细说明，长度足够用来验证只有摘要切片更新。',
+    });
+
+    const missing = store.missingEmbeddings('maoemao', 'sp-reuse');
+    const embeddedCount = store.stats('maoemao', 'sp-reuse').embedded;
+    // 只有发生变化的摘要/备注切片需要重算，所有未变的 README 原始切片向量均完整保留
+    assert.equal(missing.length, 1);
+    assert.ok(embeddedCount >= initialChunks.length - 1, `expected README chunks preserved, got ${embeddedCount}`);
+    // 新备注仍能被全文检索立即命中
+    assert.ok(store.lexical('maoemao', ['新增个人备注']).length > 0);
+  } finally {
+    store.close();
   }
 });
