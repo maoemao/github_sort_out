@@ -5,9 +5,11 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { RepositoryStore, chunkMarkdown, tokenizeForFts } from '../database.mjs';
-import { askRepositories, normalizeVector, embedTexts, modelText } from '../ai.mjs';
-import { isLocalBaseUrl, classify } from '../lib.mjs';
+import { askRepositories, normalizeVector, embedTexts, modelText, parseDetailsMarkdown } from '../ai.mjs';
+import { isLocalBaseUrl, classify, discoverLocalModels, readChatResponse, stripThinkTags, buildReadmeDigest, buildLocalChatRequest } from '../lib.mjs';
 import { searchRepositories } from '../search.mjs';
+import { getAuthUser } from '../auth.mjs';
+import { enrich } from '../jobs.mjs';
 
 const config = {
   username: 'maoemao',
@@ -204,6 +206,134 @@ test('本地模型服务（Ollama/LM Studio 等）支持免 API Key 调用分类
   } finally {
     store.close();
   }
+});
+
+test('本机直连（127.0.0.1/localhost）免登录，公网域名与反代请求仍需登录', () => {
+  assert.ok(getAuthUser({ headers: { host: '127.0.0.1:4318' }, socket: { remoteAddress: '127.0.0.1' } }));
+  assert.ok(getAuthUser({ headers: { host: 'localhost:4318' }, socket: { remoteAddress: '::1' } }));
+  assert.equal(getAuthUser({ headers: { host: 'github.tonyzou.biz' }, socket: { remoteAddress: '127.0.0.1' } }), null);
+  assert.equal(getAuthUser({ headers: { host: '127.0.0.1:4318', 'x-forwarded-for': '1.2.3.4' }, socket: { remoteAddress: '127.0.0.1' } }), null);
+});
+
+test('discoverLocalModels 自动探测本机 Ollama / LM Studio 并区分聊天与向量模型', async () => {
+  const res = await discoverLocalModels({
+    fetcher: async url => {
+      if (url === 'http://127.0.0.1:11434/v1/models') {
+        return Response.json({ data: [{ id: 'qwen2.5:7b' }, { id: 'nomic-embed-text' }] });
+      }
+      throw new Error('ECONNREFUSED');
+    },
+  });
+  assert.equal(res.providers.length, 1);
+  assert.equal(res.providers[0].name, 'Ollama');
+  assert.deepEqual(res.providers[0].models, [
+    { id: 'qwen2.5:7b', isEmbedding: false },
+    { id: 'nomic-embed-text', isEmbedding: true },
+  ]);
+});
+
+test('readChatResponse 支持 SSE 流式统计正文与思考吐字数，stripThinkTags 清理思考标签', async () => {
+  assert.equal(stripThinkTags('<think>先思考一下</think>{"a":1}'), '{"a":1}');
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"reasoning":"思考中"}}]}\n\n'));
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"{\\"ok\\":true}"}}]}\n\n'));
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+  const response = new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+  let lastProgress = null;
+  const text = await readChatResponse(response, p => { lastProgress = p; });
+  assert.equal(text, '{"ok":true}');
+  assert.equal(lastProgress.outputChars, 11);
+  assert.equal(lastProgress.reasoningChars, 3);
+  assert.equal(lastProgress.totalChars, 14);
+});
+
+test('buildReadmeDigest 提炼长 README 大纲，buildLocalChatRequest 为 Ollama 生成防 Swap /api/chat 参数并支持 NDJSON 流', async () => {
+  const longMd = '# 主标题\n\n开头介绍。\n\n' + '填充内容。'.repeat(500) + '\n\n## 核心功能\n\n细节说明';
+  const digest = buildReadmeDigest(longMd, 120);
+  assert.match(digest, /# 主标题/);
+  assert.match(digest, /## 核心功能/);
+  assert.ok(digest.length < 400);
+
+  const req = buildLocalChatRequest('http://127.0.0.1:11434/v1', 'qwen3.5:4b', [{ role: 'user', content: 'hi' }]);
+  assert.equal(req.endpoint, 'http://127.0.0.1:11434/api/chat');
+  assert.equal(req.body.think, false);
+  assert.equal(req.body.keep_alive, '15s');
+  assert.equal(req.body.options.num_ctx, 2048);
+
+  const encoder = new TextEncoder();
+  const ndjson = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('{"message":{"content":"{\\"ok\\":"},"done":false}\n'));
+      controller.enqueue(encoder.encode('{"message":{"content":"true}"},"done":true}\n'));
+      controller.close();
+    },
+  });
+  const res = new Response(ndjson, { headers: { 'content-type': 'application/x-ndjson' } });
+  let progress = null;
+  const text = await readChatResponse(res, p => { progress = p; });
+  assert.equal(text, '{"ok":true}');
+  assert.equal(progress.outputChars, 11);
+});
+
+test('后台任务支持通过 AbortSignal 立即取消，已完成条目保留', async () => {
+  const store = new RepositoryStore(':memory:');
+  try {
+    store.upsert('maoemao', baseRepo(1, { readmeText: 'English readme 1' }));
+    store.upsert('maoemao', baseRepo(2, { readmeText: 'English readme 2' }));
+    const controller = new AbortController();
+    const job = { running: true, phase: '', total: 0, skipped: 0, succeeded: 0, failed: 0, current: '', cancelled: false };
+    let calls = 0;
+    await enrich({
+      store,
+      config,
+      job,
+      signal: controller.signal,
+      analyze: async () => {
+        calls++;
+        if (calls === 1) {
+          controller.abort();
+          job.cancelled = true;
+          return { detailedDescription: '中文详细说明内容'.repeat(10), features: ['中文能力'], useCases: ['中文场景'], techStack: [], limitations: [] };
+        }
+        assert.fail('取消后不应继续处理下一条');
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(job.phase, '已取消');
+  } finally {
+    store.close();
+  }
+});
+
+test('parseDetailsMarkdown 按固定 Markdown 标题拆分为 5 个结构化字段并兼容 JSON 回退', () => {
+  const md = `## 详细说明
+这是一个基于 SQLite 与 Node.js 构建的本地仓库管理与智能检索工具，能够把英文项目文档自动整理成中文资料。
+
+## 关键能力
+- 自动同步公开仓库元数据
+- 支持全文与向量混合检索
+
+## 适用场景
+1. 个人收藏仓库快速查找
+2. 离线知识库整理
+
+## 技术栈
+- Node.js
+- SQLite
+
+## 限制与待确认
+- 仅支持公开仓库`;
+  const parsed = parseDetailsMarkdown(md);
+  assert.match(parsed.detailedDescription, /本地仓库管理/);
+  assert.deepEqual(parsed.features, ['自动同步公开仓库元数据', '支持全文与向量混合检索']);
+  assert.deepEqual(parsed.useCases, ['个人收藏仓库快速查找', '离线知识库整理']);
+  assert.deepEqual(parsed.techStack, ['Node.js', 'SQLite']);
+  assert.deepEqual(parsed.limitations, ['仅支持公开仓库']);
 });
 
 test('旧版 chunk_fts(text) 数据库自动无损升级为 (meta, body)，保留既有向量', async () => {

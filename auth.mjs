@@ -43,6 +43,16 @@ export function verifySsoToken(token) {
   }
 }
 
+/** 判断是否为本机直连请求（非反代/公网域名），本机使用时免登录；可通过 REQUIRE_AUTH=1 强制开启登录。 */
+export function isDirectLocalRequest(req) {
+  if (process.env.REQUIRE_AUTH === '1' || process.env.REQUIRE_AUTH === 'true') return false;
+  const host = req.headers?.host || '';
+  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return false;
+  if (req.headers?.['x-forwarded-for'] || req.headers?.['x-forwarded-host'] || req.headers?.['cf-connecting-ip']) return false;
+  const addr = req.socket?.remoteAddress || '';
+  return !addr || addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
 export function getAuthUser(req) {
   const header = req.headers.cookie || '';
   for (const part of header.split(';')) {
@@ -52,7 +62,7 @@ export function getAuthUser(req) {
       return verifySsoToken(part.slice(idx + 1).trim());
     }
   }
-  return null;
+  return isDirectLocalRequest(req) ? authUser : null;
 }
 
 export function isAllowedHost(host) {

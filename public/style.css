@@ -250,6 +250,17 @@ dialog .label-choice { margin: 0; }
   .result-stats { grid-template-columns: repeat(2, 1fr); }
   .dialog-actions button { flex: 1; }
 }
+.mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 12px 0 4px; border-radius: 10px; background: var(--surface-secondary); border: 1px solid var(--line); }
+.mode-switch button { min-height: 34px; padding: 6px 10px; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; }
+.mode-switch button.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); border-color: var(--line); }
+.local-detect { margin: 14px 0 8px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-secondary); }
+.local-detect-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 600; }
+.local-detect-head .text-button { min-height: 28px; padding: 2px 8px; font-size: 13px; }
+.local-status { margin: 6px 0 0; font-size: 12px; }
+.local-selects { margin-top: 8px; }
+.local-selects label { margin-top: 10px; }
+.local-manual { margin-top: 10px; }
+.local-manual > summary { font-size: 12px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

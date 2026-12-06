@@ -29,7 +29,8 @@ function render(){
  $('profile').href=`https://github.com/${encodeURIComponent(catalog.username)}?tab=repositories`;
  $('sourceNote').textContent=`SQLite 已保存 ${stats.total||0} 条仓库、${stats.readmes||0} 份 README、${stats.chunks||0} 个检索片段。原 JSON 文件保留为迁移前备份；后续修改写入 data/repositories.sqlite。`;
  const llmReady=(config.hasApiKey||config.isLocalLlm)&&!!config.model;
- $('indexStatus').textContent=searchBusy?'正在搜索…':searchResult?.mode||(!llmReady?(config.isLocalLlm?'本地搜索 · 未设置本地模型名':'本地搜索 · 未设置 LLM Key'):config.embeddingModel&&stats.embedded?'Hybrid RAG · 全文 + 向量':'RAG · 全文检索');
+ const providerLabel=config.providerMode==='local'?'本地模型':'线上模型';
+ $('indexStatus').textContent=searchBusy?'正在搜索…':searchResult?.mode||(!llmReady?(config.providerMode==='local'?'本地搜索 · 未选择本地模型':'本地搜索 · 未设置 LLM Key'):config.embeddingModel&&stats.embedded?`Hybrid RAG · ${providerLabel} (${config.model}) + 向量`:`RAG · ${providerLabel} (${config.model})`);
  const counts=new Map((stats.categories||[]).map(c=>[c.category,c.count]));const nav=[['all','全部仓库',stats.total||0],...catalog.categories.map(c=>[c,c,counts.get(c)||0])];
  $('categories').innerHTML=nav.map(([id,name,count])=>`<button data-category="${esc(id)}" class="${category===id?'active':''}" aria-pressed="${category===id}"><span class="nav-name">${symbol(categorySymbol(id))}<span>${esc(name)}</span></span><span class="count">${count}</span></button>`).join('');
  $('heading').textContent=submittedQuery?`搜索结果：${submittedQuery}`:category==='all'?'全部仓库':category;$('resultCount').textContent=`${catalog.total} / ${stats.total||0} 个仓库`;
@@ -71,13 +72,16 @@ async function runSearch(){
 function showOrganizationResult(job){
  if(job.running||!job.finishedAt||requestedJobRoute!=='/api/organize'||job.startedAt!==requestedJobId||lastResultJobId===job.startedAt||isConfigNotice(job.error))return;
  lastResultJobId=job.startedAt;
- $('resultTitle').textContent=job.error?'整理未完成':'整理完成';
- $('resultMessage').textContent=job.error||((job.failed||0)>0?'本轮整理完成，部分仓库失败，可稍后重试。':(job.pending||0)===0?'没有新增仓库，本轮无需重新整理。':`本轮新增整理 ${job.succeeded||0} 个仓库。`);
+ $('resultTitle').textContent=job.cancelled?'已取消整理':job.error?'整理未完成':'整理完成';
+ $('resultMessage').textContent=job.cancelled?'已中止本轮整理，已完成的结果已保存到本地数据库。':job.error||((job.failed||0)>0?'本轮整理完成，部分仓库失败，可稍后重试。':(job.pending||0)===0?'没有新增仓库，本轮无需重新整理。':`本轮新增整理 ${job.succeeded||0} 个仓库。`);
  if(job.githubCheckedAt)$('resultMessage').textContent+=` 已从 GitHub 获取最新列表（${date(job.githubCheckedAt)}）。`;
  $('resultStats').innerHTML=[['读取仓库',job.total],['已整理跳过',job.skipped],['本轮成功',job.succeeded],['失败',job.failed]].map(([label,value])=>`<div><dt>${label}</dt><dd>${Number(value)||0}</dd></div>`).join('');
  if(!$('resultDialog').open)$('resultDialog').showModal();
 }
-function renderJob(job){showOrganizationResult(job);const configNotice=!job.running&&isConfigNotice(job.error);$('jobPanel').hidden=configNotice||(!job.running&&(!job.error||(requestedJobRoute==='/api/organize'&&job.startedAt===requestedJobId)));jobRunning=job.running;searchControls();if(configNotice){const stamp=(job.startedAt||'')+'|'+job.error;if(requestedJobId&&job.startedAt===requestedJobId&&stamp!==lastConfigNotice){lastConfigNotice=stamp;toast(job.error);}$('jobError').hidden=true;$('jobError').textContent='';return;}$('phase').textContent=job.phase;$('organize').textContent=job.running?'处理中…':'整理仓库';$('progressText').textContent=job.startedAt?`本轮处理 ${job.total} 项 · 跳过 ${job.skipped} 项 · 成功 ${job.succeeded} 项 · 失败 ${job.failed} 项${job.current?` · 当前：${job.current}`:''}`:'已完成分类直接跳过；补全详细说明与向量索引也分别增量执行。';$('progress').hidden=!job.running;$('progress').max=Math.max(1,job.total);$('progress').value=Math.min(job.total,job.succeeded+job.failed);$('jobError').hidden=!job.error;$('jobError').textContent=job.error||'';}
+function renderJob(job){showOrganizationResult(job);const configNotice=!job.running&&isConfigNotice(job.error);$('jobPanel').hidden=configNotice||(!job.running&&(!job.error||(requestedJobRoute==='/api/organize'&&job.startedAt===requestedJobId)));jobRunning=job.running;searchControls();if(configNotice){const stamp=(job.startedAt||'')+'|'+job.error;if(requestedJobId&&job.startedAt===requestedJobId&&stamp!==lastConfigNotice){lastConfigNotice=stamp;toast(job.error);}$('jobError').hidden=true;$('jobError').textContent='';return;}$('phase').textContent=job.phase;$('organize').textContent=job.running?'处理中…':'整理仓库';const streamInfo=job.running&&job.stream?` · 模型已吐字 ${job.stream.outputChars} 字${job.stream.reasoningChars?`（思考 ${job.stream.reasoningChars} 字）`:''}${job.stream.charsPerSec?` · ${job.stream.charsPerSec} 字/s`:''} · ${job.stream.elapsedSec}s`:'';
+$('progressText').textContent=job.startedAt?`本轮处理 ${job.total} 项 · 跳过 ${job.skipped} 项 · 成功 ${job.succeeded} 项 · 失败 ${job.failed} 项${job.current?` · 当前：${job.current}`:''}${streamInfo}`:'已完成分类直接跳过；补全详细说明与向量索引也分别增量执行。';const cancelBtn=$('cancelJob');
+if(cancelBtn){cancelBtn.hidden=!job.running;cancelBtn.disabled=!!job.cancelled;cancelBtn.textContent=job.cancelled?'正在取消…':'取消任务';}
+$('progress').hidden=!job.running;$('progress').max=Math.max(1,job.total);$('progress').value=Math.min(job.total,job.succeeded+job.failed);$('jobError').hidden=!job.error;$('jobError').textContent=job.error||'';}
 async function poll(){if(polling)return;polling=true;try{const job=await api('/api/job');renderJob(job);await refreshCatalog();if(job.running)setTimeout(poll,1600);}catch(error){$('jobPanel').hidden=false;$('jobError').hidden=false;$('jobError').textContent=error.message;}finally{polling=false;}}
 async function startJob(route,data={}){try{
  if(route==='/api/enrich'||route==='/api/index'){
@@ -89,13 +93,102 @@ async function startJob(route,data={}){try{
  }
  const started=await api(route,{method:'POST',body:JSON.stringify(data)});requestedJobId=started.startedAt;requestedJobRoute=route;renderJob(started);await poll();
 }catch(error){if(isConfigNotice(error.message))$('jobPanel').hidden=true;toast(error.message);}}
-function showConfig(){for(const key of ['username','baseUrl','model','embeddingModel','embeddingBaseUrl']){$(key).value=config[key]||'';$(key).disabled=!!config.envManaged?.[key];}for(const key of ['apiKey','githubToken','embeddingApiKey']){$(key).value='';$(key).disabled=!!config.envManaged?.[key];$(key).placeholder=config.envManaged?.[key]?'已从服务器共享环境变量继承，无需填写':(key==='apiKey'&&config.isLocalLlm)||(key==='embeddingApiKey'&&config.isLocalEmbedding)?'本地模型服务可留空':'输入 Key；已保存时留空保留';}for(const [id,key]of [['clearKey','apiKey'],['clearToken','githubToken'],['clearEmbeddingKey','embeddingApiKey']]){$(id).checked=false;$(id).disabled=!!config.envManaged?.[key];}$('keyHint').textContent=config.envManaged?.apiKey?'· 已由环境变量继承':config.hasApiKey?'· 已配置，留空保留':config.isLocalLlm?'· 本地模型免 Key':'· 未配置';$('tokenHint').textContent=config.hasGithubToken?'· 已配置':'';$('embeddingHint').textContent=config.envManaged?.embeddingApiKey?'· 已由环境变量继承':config.hasEmbeddingKey?'· 已配置独立 Key':config.isLocalEmbedding?'· 本地模型免 Key':'';$('configError').hidden=true;$('settings').showModal();}
+async function detectLocalModels(){
+ const status=$('localDetectStatus'),btn=$('detectLocalBtn'),fields=$('localSelectFields'),chatSel=$('localChatSelect'),embedSel=$('localEmbedSelect');
+ if(!status||!btn)return;
+ btn.disabled=true;status.textContent='正在检测本机 Ollama / LM Studio / 8080 服务…';
+ try{
+  const extra=$('localBaseUrlInput').value.trim();
+  const data=await api('/api/local-models'+(extra?'?baseUrl='+encodeURIComponent(extra):''));
+  const providers=data.providers||[];
+  const chatModels=[],embedModels=[];
+  for(const p of providers)for(const m of p.models)(m.isEmbedding?embedModels:chatModels).push({provider:p.name,baseUrl:p.baseUrl,id:m.id});
+  if(!chatModels.length&&!embedModels.length){
+   fields.hidden=true;
+   $('localManualDetails').open=true;
+   status.textContent='未检测到运行中的本地模型服务（已检测 Ollama 11434 / LM Studio 1234 / 8080），可在下方手动填写。';
+   return;
+  }
+  const savedUrl=$('localBaseUrlInput').value.trim(),savedChat=$('localModelInput').value.trim(),savedEmbed=$('localEmbedModelInput').value.trim();
+  chatSel.innerHTML=(chatModels.length?chatModels.map(m=>`<option value="${esc(JSON.stringify({baseUrl:m.baseUrl,id:m.id}))}">${esc(m.id)} · ${esc(m.provider)}</option>`).join(''):'<option value="">未检测到本地大语言模型</option>');
+  embedSel.innerHTML='<option value="">不启用向量检索（仅全文 RAG）</option>'+embedModels.map(m=>`<option value="${esc(JSON.stringify({baseUrl:m.baseUrl,id:m.id}))}">${esc(m.id)} · ${esc(m.provider)}</option>`).join('');
+  const matchedChat=chatModels.find(m=>m.id===savedChat&&(!savedUrl||m.baseUrl===savedUrl))||chatModels.find(m=>m.id===savedChat)||chatModels[0];
+  if(matchedChat){
+   chatSel.value=JSON.stringify({baseUrl:matchedChat.baseUrl,id:matchedChat.id});
+   $('localBaseUrlInput').value=matchedChat.baseUrl;
+   $('localModelInput').value=matchedChat.id;
+  }
+  const hasSavedLocal=Boolean(config.local?.model||config.local?.embeddingModel);
+  const matchedEmbed=embedModels.find(m=>m.id===savedEmbed)||(!hasSavedLocal&&embedModels[0]?embedModels[0]:null);
+  if(matchedEmbed){
+   embedSel.value=JSON.stringify({baseUrl:matchedEmbed.baseUrl,id:matchedEmbed.id});
+   $('localEmbedModelInput').value=matchedEmbed.id;
+  }else{
+   embedSel.value='';
+  }
+  fields.hidden=false;
+  $('localManualDetails').open=false;
+  status.textContent=`已检测到 ${chatModels.length} 个大语言模型、${embedModels.length} 个向量模型（本地免 Key）。`;
+ }catch(error){status.textContent=error.message;}finally{btn.disabled=false;}
+}
+let editingProviderMode='cloud';
+function applyProviderMode(mode){
+ editingProviderMode=mode==='local'?'local':'cloud';
+ const isLocal=editingProviderMode==='local';
+ for(const btn of $('providerModeTabs').querySelectorAll('[data-provider-mode]')){
+  const active=btn.dataset.providerMode===editingProviderMode;
+  btn.classList.toggle('active',active);
+  btn.setAttribute('aria-selected',String(active));
+ }
+ $('localDetectBox').hidden=!isLocal;
+ $('cloudFields').hidden=isLocal;
+ $('embeddingDetails').hidden=isLocal;
+ $('baseUrl').required=!isLocal;
+ $('localBaseUrlInput').required=isLocal;
+ const cloud=config.cloud||config,local=config.local||{};
+ $('username').value=config.username||'';
+ $('username').disabled=!!config.envManaged?.username;
+ $('baseUrl').value=cloud.baseUrl||'';
+ $('model').value=cloud.model||'';
+ $('embeddingModel').value=cloud.embeddingModel||'';
+ $('embeddingBaseUrl').value=cloud.embeddingBaseUrl||'';
+ $('localBaseUrlInput').value=local.baseUrl||'http://127.0.0.1:11434/v1';
+ $('localModelInput').value=local.model||'';
+ $('localEmbedModelInput').value=local.embeddingModel||'';
+ for(const key of ['baseUrl','model','embeddingModel','embeddingBaseUrl'])$(key).disabled=!!config.envManaged?.[key];
+ for(const key of ['apiKey','githubToken','embeddingApiKey']){$(key).value='';$(key).disabled=!!config.envManaged?.[key];$(key).placeholder=config.envManaged?.[key]?'已从服务器共享环境变量继承，无需填写':'输入 Key；已保存时留空保留';}
+ for(const [id,key]of [['clearKey','apiKey'],['clearToken','githubToken'],['clearEmbeddingKey','embeddingApiKey']]){$(id).checked=false;$(id).disabled=!!config.envManaged?.[key];}
+ $('keyHint').textContent=config.envManaged?.apiKey?'· 已由环境变量继承':cloud.hasApiKey?'· 已配置，留空保留':'· 未配置';
+ $('tokenHint').textContent=config.hasGithubToken?'· 已配置':'';
+ $('embeddingHint').textContent=config.envManaged?.embeddingApiKey?'· 已由环境变量继承':cloud.hasEmbeddingKey?'· 已配置独立 Key':'';
+ if(isLocal)detectLocalModels();
+}
+function showConfig(){$('configError').hidden=true;applyProviderMode(config.providerMode==='local'?'local':'cloud');$('settings').showModal();}
+$('providerModeTabs').onclick=e=>{const btn=e.target.closest('[data-provider-mode]');if(btn)applyProviderMode(btn.dataset.providerMode);};
+$('detectLocalBtn').onclick=detectLocalModels;
+$('localChatSelect').onchange=()=>{
+ const raw=$('localChatSelect').value;if(!raw)return;
+ const picked=JSON.parse(raw);
+ $('localBaseUrlInput').value=picked.baseUrl;
+ $('localModelInput').value=picked.id;
+};
+$('localEmbedSelect').onchange=()=>{
+ const raw=$('localEmbedSelect').value;
+ if(!raw){$('localEmbedModelInput').value='';return;}
+ const picked=JSON.parse(raw);
+ $('localEmbedModelInput').value=picked.id;
+};
 $('settingsButton').onclick=()=>{if(!auth.authenticated){openLogin('游客仅支持浏览，请先登录。');return;}showConfig();};$('closeSettings').onclick=()=>$('settings').close();
 $('authButton').onclick=async()=>{if(!auth.authenticated){openLogin();return;}await api('/api/auth/logout',{method:'POST'});auth={authenticated:false,username:null};updateAuthUI();toast('已退出登录。');};
 $('closeLogin').onclick=()=>$('loginDialog').close();
 $('loginForm').onsubmit=async e=>{e.preventDefault();$('loginSubmit').disabled=true;$('loginError').hidden=true;try{auth=await api('/api/auth/login',{method:'POST',body:JSON.stringify({username:$('loginUsername').value.trim(),password:$('loginPassword').value})});config=await api('/api/config');$('loginDialog').close();updateAuthUI();render();toast(`已登录：${auth.username}`);}catch(err){$('loginError').hidden=false;$('loginError').textContent=err.message;}finally{$('loginSubmit').disabled=false;}};
-$('configForm').onsubmit=async e=>{e.preventDefault();$('saveConfig').disabled=true;try{const values=Object.fromEntries(['username','baseUrl','model','apiKey','githubToken','embeddingModel','embeddingBaseUrl','embeddingApiKey'].map(k=>[k,$(k).value]));for(const[id,key]of [['clearKey','apiKey'],['clearToken','githubToken'],['clearEmbeddingKey','embeddingApiKey']])if($(id).checked)values[key]=null;config=await api('/api/config',{method:'PUT',body:JSON.stringify(values)});for(const id of ['apiKey','githubToken','embeddingApiKey'])$(id).value='';$('settings').close();category='all';searchResult=null;submittedQuery='';$('question').value='';$('answerPanel').hidden=true;await refreshCatalog();toast('配置已保存。');}catch(error){$('configError').hidden=false;$('configError').textContent=error.message;}finally{$('saveConfig').disabled=false;}};
+$('configForm').onsubmit=async e=>{e.preventDefault();$('saveConfig').disabled=true;try{const values=editingProviderMode==='local'?{providerMode:'local',username:$('username').value,localBaseUrl:$('localBaseUrlInput').value,localModel:$('localModelInput').value,localEmbeddingModel:$('localEmbedModelInput').value,localEmbeddingBaseUrl:$('localEmbedSelect').value?JSON.parse($('localEmbedSelect').value).baseUrl:$('localBaseUrlInput').value,githubToken:$('githubToken').value}:{...Object.fromEntries(['username','baseUrl','model','apiKey','githubToken','embeddingModel','embeddingBaseUrl','embeddingApiKey'].map(k=>[k,$(k).value])),providerMode:'cloud'};for(const[id,key]of [['clearKey','apiKey'],['clearToken','githubToken'],['clearEmbeddingKey','embeddingApiKey']])if($(id).checked)values[key]=null;config=await api('/api/config',{method:'PUT',body:JSON.stringify(values)});for(const id of ['apiKey','githubToken','embeddingApiKey'])$(id).value='';$('settings').close();category='all';searchResult=null;submittedQuery='';$('question').value='';$('answerPanel').hidden=true;await refreshCatalog();toast(editingProviderMode==='local'?`已切换为本地模型：${config.model||'未指定'}`:'已切换为线上模型配置。');}catch(error){$('configError').hidden=false;$('configError').textContent=error.message;}finally{$('saveConfig').disabled=false;}};
 $('organize').onclick=()=>startJob('/api/organize');$('enrich').onclick=()=>startJob('/api/enrich');$('index').onclick=()=>startJob('/api/index');
+$('cancelJob').onclick=async()=>{
+ $('cancelJob').disabled=true;$('cancelJob').textContent='正在取消…';
+ try{const next=await api('/api/job/cancel',{method:'POST'});renderJob(next);toast('已发送取消指令，正在停止当前任务…');}
+ catch(error){toast(error.message);$('cancelJob').disabled=false;$('cancelJob').textContent='取消任务';}
+};
 $('categories').onclick=e=>{const b=e.target.closest('[data-category]');if(b&&!searchBusy){category=b.dataset.category;(submittedQuery?runSearch():refreshCatalog()).catch(e=>toast(e.message));}};
 for(const id of ['origin','status','sort','owner','personalUse','language'])$(id).addEventListener('change',()=>{(submittedQuery?runSearch():refreshCatalog()).catch(e=>toast(e.message));});
 $('question').addEventListener('input',()=>{if(!$('question').value.trim()&&submittedQuery){++searchRequest;submittedQuery='';searchResult=null;$('answerPanel').hidden=true;refreshCatalog().catch(e=>toast(e.message));}});
