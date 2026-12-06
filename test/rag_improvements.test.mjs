@@ -5,7 +5,9 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { RepositoryStore, chunkMarkdown, tokenizeForFts } from '../database.mjs';
-import { askRepositories, normalizeVector, embedTexts } from '../ai.mjs';
+import { askRepositories, normalizeVector, embedTexts, modelText } from '../ai.mjs';
+import { isLocalBaseUrl, classify } from '../lib.mjs';
+import { searchRepositories } from '../search.mjs';
 
 const config = {
   username: 'maoemao',
@@ -151,6 +153,57 @@ test('embedTexts 兼容省略 index 或批量全部返回 index:0 的响应（Ge
     },
   );
   assert.deepEqual(vectors, [[0.6, 0.8], [0, 1]]);
+});
+
+test('本地模型服务（Ollama/LM Studio 等）支持免 API Key 调用分类、问答、Embedding 与 RAG', async () => {
+  assert.equal(isLocalBaseUrl('http://127.0.0.1:11434/v1'), true);
+  assert.equal(isLocalBaseUrl('http://localhost:1234/v1'), true);
+  assert.equal(isLocalBaseUrl('http://192.168.1.10:11434/v1'), true);
+  assert.equal(isLocalBaseUrl('https://api.openai.com/v1'), false);
+
+  const localCfg = { username: 'maoemao', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', apiKey: '', embeddingModel: 'nomic-embed-text' };
+
+  const chatRes = await modelText([{ role: 'user', content: 'hi' }], localCfg, async (url, req) => {
+    assert.equal(url, 'http://127.0.0.1:11434/v1/chat/completions');
+    assert.equal(req.headers.Authorization, undefined);
+    return Response.json({ choices: [{ message: { content: 'ok' } }] });
+  });
+  assert.equal(chatRes, 'ok');
+
+  const cls = await classify(
+    { full_name: 'maoemao/demo', fork: false, description: 'demo', language: 'JavaScript' },
+    { text: 'README' },
+    localCfg,
+    async (url, req) => {
+      assert.equal(url, 'http://127.0.0.1:11434/v1/chat/completions');
+      assert.equal(req.headers.Authorization, undefined);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ categories: ['Agent 工具与 Skills'], summary: '本地模型分类测试说明文本足够长。' }) } }] });
+    },
+  );
+  assert.equal(cls.category, 'Agent 工具与 Skills');
+
+  const vecs = await embedTexts(['hello'], localCfg, async (url, req) => {
+    assert.equal(url, 'http://127.0.0.1:11434/v1/embeddings');
+    assert.equal(req.headers.Authorization, undefined);
+    return Response.json({ data: [{ index: 0, embedding: [3, 4] }] });
+  });
+  assert.deepEqual(vecs, [[0.6, 0.8]]);
+
+  const store = new RepositoryStore(':memory:');
+  try {
+    store.upsert('maoemao', baseRepo(1, { summary: '本地模型检索测试' }));
+    const searchRes = await searchRepositories({
+      store,
+      account: 'maoemao',
+      query: '本地模型',
+      config: localCfg,
+      ask: async () => ({ answer: '命中 [1]', sources: [{ repoId: 1, name: 'repo-1' }], mode: 'SQLite 筛选 + 全文 RAG', warnings: [] }),
+    });
+    assert.equal(searchRes.engine, 'rag');
+    assert.equal(searchRes.answer, '命中 [1]');
+  } finally {
+    store.close();
+  }
 });
 
 test('旧版 chunk_fts(text) 数据库自动无损升级为 (meta, body)，保留既有向量', async () => {

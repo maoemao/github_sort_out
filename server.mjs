@@ -10,7 +10,7 @@ dns.setDefaultResultOrder('ipv4first');
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile, mkdir, chmod } from 'node:fs/promises';
-import { CATEGORIES, readJson, atomicJson, validateConfig, safeError } from './lib.mjs';
+import { CATEGORIES, readJson, atomicJson, validateConfig, safeError, isLocalBaseUrl } from './lib.mjs';
 import { RepositoryStore, USES } from './database.mjs';
 import { initializeStore } from './migration.mjs';
 import { organize, enrich } from './jobs.mjs';
@@ -42,7 +42,7 @@ function effectiveConfig(){
   c.embeddingBaseUrl=c.embeddingBaseUrl.replace(/\/+$/,'');
   return c;
 }
-function publicConfig(req){const c=effectiveConfig();const user=req?getAuthUser(req):null;return {username:c.username,baseUrl:c.baseUrl,model:c.model,embeddingModel:c.embeddingModel,embeddingBaseUrl:c.embeddingBaseUrl,hasApiKey:!!c.apiKey,hasGithubToken:!!c.githubToken,hasEmbeddingKey:!!c.embeddingApiKey,authenticated:!!user,usernameAuth:user,envManaged:Object.fromEntries(Object.entries(envNames).map(([key,env])=>[key,!!(process.env[env]||(geminiFallbacks[key]&&process.env[geminiFallbacks[key]]))]))};}
+function publicConfig(req){const c=effectiveConfig();const user=req?getAuthUser(req):null;return {username:c.username,baseUrl:c.baseUrl,model:c.model,embeddingModel:c.embeddingModel,embeddingBaseUrl:c.embeddingBaseUrl,hasApiKey:!!c.apiKey,hasGithubToken:!!c.githubToken,hasEmbeddingKey:!!c.embeddingApiKey,isLocalLlm:isLocalBaseUrl(c.baseUrl),isLocalEmbedding:isLocalBaseUrl(c.embeddingBaseUrl||c.baseUrl),authenticated:!!user,usernameAuth:user,envManaged:Object.fromEntries(Object.entries(envNames).map(([key,env])=>[key,!!(process.env[env]||(geminiFallbacks[key]&&process.env[geminiFallbacks[key]]))]))};}
 let job={running:false,phase:'等待整理',total:0,skipped:0,succeeded:0,failed:0,current:'',error:null};let asking=false;
 function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);}
 function invalid(message){const e=new Error(message);e.safeMessage=message;throw e;}
@@ -91,7 +91,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&route==='/api/search'){
       if(asking)return send(res,409,{error:'上一次搜索正在进行，请稍候。'});
       const input=await body(req);asking=true;
-      const searchCfg=authUser?config:{...config,apiKey:''};
+      const searchCfg=authUser?config:{...config,apiKey:'',model:''};
       try{return send(res,200,await searchRepositories({store,account,query:input.query,filters:input.filters||{},config:searchCfg}));}finally{asking=false;}
     }
     if(req.method==='POST'&&route==='/api/ask'){

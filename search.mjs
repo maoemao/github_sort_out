@@ -5,6 +5,7 @@
  * - 配置完整时走 RAG，并将语义召回与字面匹配仓库合并去重；模型异常时安全降级为本地搜索。
  */
 import { askRepositories } from './ai.mjs';
+import { hasLlmAuth } from './lib.mjs';
 import { logError } from './logger.mjs';
 
 // 一个入口负责选择检索模式；无 Key 的路径不触碰聊天或 Embedding 服务。
@@ -15,7 +16,7 @@ export async function searchRepositories({store,account,query,filters={},config=
   const local=()=>store.search(account,{...scope,q:query});
   const plain=(reason)=>({...local(),answer:'',sources:[],mode:'本地搜索 · SQLite',engine:'local',warnings:reason?[reason]:[],query});
   if(!query)return {...plain(),mode:'全部仓库 · SQLite'};
-  if(!config.apiKey)return plain('未设置 LLM Key，已自动使用本地搜索。');
+  if(!hasLlmAuth(config))return plain('未设置 LLM Key，已自动使用本地搜索。');
   if(!config.model)return plain('未设置 LLM 模型，已自动使用本地搜索。');
   try{
     const result=await ask({store,account,question:query,filters:scope,config});

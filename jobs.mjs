@@ -4,7 +4,7 @@
  * - enrich：仅对尚未生成 AI 详细说明（detailsVersion !== 1）的仓库补全分析；
  * - 均支持单条实时落盘，以及连续失败 3 次自动熔断暂停。
  */
-import { listRepositories,fetchReadme,classify,metadata,safeError } from './lib.mjs';
+import { listRepositories,fetchReadme,classify,metadata,safeError,hasLlmAuth } from './lib.mjs';
 import { detailedAnalysis } from './ai.mjs';
 import { logError } from './logger.mjs';
 const fail=message=>{const error=new Error(message);error.safeMessage=message;throw error;};
@@ -17,7 +17,7 @@ export async function organize({store,config,job,list=listRepositories,readme=fe
   job.githubCheckedAt=new Date().toISOString();job.dataSource='github';job.total=repos.length;
   const pending=repos.filter(r=>store.get(config.username,r.id)?.classificationStatus!=='done');job.skipped=repos.length-pending.length;job.pending=pending.length;
   store.sync(config.username,repos.map(metadata),new Date().toISOString());
-  if(pending.length&&(!config.apiKey||!config.model))fail(`发现 ${pending.length} 个待整理仓库，已存入 SQLite。请先配置 LLM Key 和模型。`);
+  if(pending.length&&(!hasLlmAuth(config)||!config.model))fail(`发现 ${pending.length} 个待整理仓库，已存入 SQLite。请先配置 LLM 模型（云端服务还需 Key）。`);
   let consecutive=0;
   for(const [i,repo]of pending.entries()){
     job.phase=`正在整理 ${i+1} / ${pending.length}`;job.current=repo.name;
@@ -28,7 +28,7 @@ export async function organize({store,config,job,list=listRepositories,readme=fe
   job.phase=pending.length?'整理完成':'没有新增仓库，已全部跳过';job.current='';
 }
 export async function enrich({store,config,job,onlyIds,readme=fetchReadme,analyze=detailedAnalysis}) {
-  if(!config.apiKey||!config.model)fail('请先配置 LLM Key 与模型，再补全详细说明。');
+  if(!hasLlmAuth(config)||!config.model)fail('请先配置 LLM 模型（云端服务还需 Key），再补全详细说明。');
   const repos=store.list(config.username), ids=onlyIds?new Set(onlyIds):null;
   const pending=repos.filter(r=>(!ids||ids.has(r.id))&&r.detailsVersion!==1);job.total=pending.length;job.skipped=repos.length-pending.length;
   let consecutive=0;

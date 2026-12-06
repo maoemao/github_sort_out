@@ -28,7 +28,8 @@ function render(){
  const stats=catalog.stats;
  $('profile').href=`https://github.com/${encodeURIComponent(catalog.username)}?tab=repositories`;
  $('sourceNote').textContent=`SQLite 已保存 ${stats.total||0} 条仓库、${stats.readmes||0} 份 README、${stats.chunks||0} 个检索片段。原 JSON 文件保留为迁移前备份；后续修改写入 data/repositories.sqlite。`;
- $('indexStatus').textContent=searchBusy?'正在搜索…':searchResult?.mode||(!config.hasApiKey?'本地搜索 · 未设置 LLM Key':config.embeddingModel&&stats.embedded?'Hybrid RAG · 全文 + 向量':'RAG · 全文检索');
+ const llmReady=(config.hasApiKey||config.isLocalLlm)&&!!config.model;
+ $('indexStatus').textContent=searchBusy?'正在搜索…':searchResult?.mode||(!llmReady?(config.isLocalLlm?'本地搜索 · 未设置本地模型名':'本地搜索 · 未设置 LLM Key'):config.embeddingModel&&stats.embedded?'Hybrid RAG · 全文 + 向量':'RAG · 全文检索');
  const counts=new Map((stats.categories||[]).map(c=>[c.category,c.count]));const nav=[['all','全部仓库',stats.total||0],...catalog.categories.map(c=>[c,c,counts.get(c)||0])];
  $('categories').innerHTML=nav.map(([id,name,count])=>`<button data-category="${esc(id)}" class="${category===id?'active':''}" aria-pressed="${category===id}"><span class="nav-name">${symbol(categorySymbol(id))}<span>${esc(name)}</span></span><span class="count">${count}</span></button>`).join('');
  $('heading').textContent=submittedQuery?`搜索结果：${submittedQuery}`:category==='all'?'全部仓库':category;$('resultCount').textContent=`${catalog.total} / ${stats.total||0} 个仓库`;
@@ -81,14 +82,14 @@ async function poll(){if(polling)return;polling=true;try{const job=await api('/a
 async function startJob(route,data={}){try{
  if(route==='/api/enrich'||route==='/api/index'){
   config=await api('/api/config');let notice='';
-  if(route==='/api/enrich'&&(!config.hasApiKey||!config.model))notice='请先配置 LLM Key 与模型，再补全详细说明。';
+  if(route==='/api/enrich'&&((!config.hasApiKey&&!config.isLocalLlm)||!config.model))notice='请先配置 LLM 模型（云端服务还需 Key），再补全详细说明。';
   if(route==='/api/index'&&!config.embeddingModel)notice='请先配置 Embedding 模型，再建立向量索引。';
-  else if(route==='/api/index'&&!config.hasEmbeddingKey&&!config.hasApiKey)notice='请先配置 Embedding Key 或 LLM Key，再建立向量索引。';
+  else if(route==='/api/index'&&!config.hasEmbeddingKey&&!config.hasApiKey&&!config.isLocalEmbedding)notice='请先配置 Embedding Key 或 LLM Key（本地模型可留空），再建立向量索引。';
   if(notice){$('jobPanel').hidden=true;toast(notice);return;}
  }
  const started=await api(route,{method:'POST',body:JSON.stringify(data)});requestedJobId=started.startedAt;requestedJobRoute=route;renderJob(started);await poll();
 }catch(error){if(isConfigNotice(error.message))$('jobPanel').hidden=true;toast(error.message);}}
-function showConfig(){for(const key of ['username','baseUrl','model','embeddingModel','embeddingBaseUrl']){$(key).value=config[key]||'';$(key).disabled=!!config.envManaged?.[key];}for(const key of ['apiKey','githubToken','embeddingApiKey']){$(key).value='';$(key).disabled=!!config.envManaged?.[key];$(key).placeholder=config.envManaged?.[key]?'已从服务器共享环境变量继承，无需填写':'输入 Key；已保存时留空保留';}for(const [id,key]of [['clearKey','apiKey'],['clearToken','githubToken'],['clearEmbeddingKey','embeddingApiKey']]){$(id).checked=false;$(id).disabled=!!config.envManaged?.[key];}$('keyHint').textContent=config.envManaged?.apiKey?'· 已由环境变量继承':config.hasApiKey?'· 已配置，留空保留':'· 未配置';$('tokenHint').textContent=config.hasGithubToken?'· 已配置':'';$('embeddingHint').textContent=config.envManaged?.embeddingApiKey?'· 已由环境变量继承':config.hasEmbeddingKey?'· 已配置独立 Key':'';$('configError').hidden=true;$('settings').showModal();}
+function showConfig(){for(const key of ['username','baseUrl','model','embeddingModel','embeddingBaseUrl']){$(key).value=config[key]||'';$(key).disabled=!!config.envManaged?.[key];}for(const key of ['apiKey','githubToken','embeddingApiKey']){$(key).value='';$(key).disabled=!!config.envManaged?.[key];$(key).placeholder=config.envManaged?.[key]?'已从服务器共享环境变量继承，无需填写':(key==='apiKey'&&config.isLocalLlm)||(key==='embeddingApiKey'&&config.isLocalEmbedding)?'本地模型服务可留空':'输入 Key；已保存时留空保留';}for(const [id,key]of [['clearKey','apiKey'],['clearToken','githubToken'],['clearEmbeddingKey','embeddingApiKey']]){$(id).checked=false;$(id).disabled=!!config.envManaged?.[key];}$('keyHint').textContent=config.envManaged?.apiKey?'· 已由环境变量继承':config.hasApiKey?'· 已配置，留空保留':config.isLocalLlm?'· 本地模型免 Key':'· 未配置';$('tokenHint').textContent=config.hasGithubToken?'· 已配置':'';$('embeddingHint').textContent=config.envManaged?.embeddingApiKey?'· 已由环境变量继承':config.hasEmbeddingKey?'· 已配置独立 Key':config.isLocalEmbedding?'· 本地模型免 Key':'';$('configError').hidden=true;$('settings').showModal();}
 $('settingsButton').onclick=()=>{if(!auth.authenticated){openLogin('游客仅支持浏览，请先登录。');return;}showConfig();};$('closeSettings').onclick=()=>$('settings').close();
 $('authButton').onclick=async()=>{if(!auth.authenticated){openLogin();return;}await api('/api/auth/logout',{method:'POST'});auth={authenticated:false,username:null};updateAuthUI();toast('已退出登录。');};
 $('closeLogin').onclick=()=>$('loginDialog').close();
