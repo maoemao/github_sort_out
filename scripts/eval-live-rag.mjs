@@ -117,9 +117,15 @@ export function scoreEvalCase(item, result) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const modeArg = process.argv.find(a => a.startsWith('--mode='))?.split('=')[1] || '';
+  const idArg = process.argv.find(a => a.startsWith('--id='))?.split('=')[1] || '';
   const stored = await readJsonSafe(path.join(dataDir, 'settings.json'), {});
   const config = resolveConfig(stored, modeArg);
-  const cases = await readJsonSafe(casesFile, []);
+  const allCases = await readJsonSafe(casesFile, []);
+  const cases = idArg ? allCases.filter(c => c.id === idArg) : allCases;
+  if (!cases.length) {
+    console.error(`未找到评测用例：${idArg}（可选：${allCases.map(c => c.id).join(', ')}）`);
+    process.exit(1);
+  }
   const previous = await readPreviousRuns();
   const store = new RepositoryStore(path.join(dataDir, 'repositories.sqlite'));
 

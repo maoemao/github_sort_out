@@ -583,3 +583,38 @@ test('切片级向量复用：补全详细说明或修改备注时，未变化�
     store.close();
   }
 });
+
+test('未触发重排（候选≤6）且模型已有明确引用时，未被模型引用的上下文噪声自动降入数据库补充区', async () => {
+  const store = new RepositoryStore(':memory:');
+  try {
+    store.upsert('maoemao', baseRepo(1, { name: 'pindou-a', summary: '拼豆图纸工具 A' }));
+    store.upsert('maoemao', baseRepo(2, { name: 'comfyui', summary: '图像生成节点界面' }));
+    const res = await searchRepositories({
+      store,
+      account: 'maoemao',
+      query: '拼豆图纸',
+      config,
+      ask: async () => ({
+        answer: '推荐 [1]。',
+        sources: [
+          { number: 1, repoId: 1, name: 'pindou-a', used: true },
+          { number: 2, repoId: 2, name: 'comfyui', used: false },
+        ],
+        candidates: [
+          { repoId: 1, name: 'pindou-a', matchedBy: ['全文'], similarity: null, inContext: true, usedInAnswer: true, reranked: false },
+          { repoId: 2, name: 'comfyui', matchedBy: ['全文'], similarity: null, inContext: true, usedInAnswer: false, reranked: false },
+        ],
+        mode: 'SQLite 筛选 + 全文 RAG',
+        warnings: [],
+      }),
+    });
+    assert.equal(res.aiCount, 1);
+    assert.equal(res.dbCount, 1);
+    assert.equal(res.items[0].name, 'pindou-a');
+    assert.equal(res.items[0]._match.group, 'ai');
+    assert.equal(res.items[1].name, 'comfyui');
+    assert.equal(res.items[1]._match.group, 'db');
+  } finally {
+    store.close();
+  }
+});

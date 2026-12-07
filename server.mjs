@@ -9,8 +9,8 @@ import http from 'node:http';
 dns.setDefaultResultOrder('ipv4first');
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFile, mkdir, chmod } from 'node:fs/promises';
-import { CATEGORIES, readJson, atomicJson, validateConfig, safeError, isLocalBaseUrl, discoverLocalModels } from './lib.mjs';
+import { readFile, appendFile, mkdir, chmod } from 'node:fs/promises';
+import { CATEGORIES, readJson, atomicJson, validateConfig, safeError, isLocalBaseUrl, discoverLocalModels, hasLlmAuth } from './lib.mjs';
 import { RepositoryStore, USES } from './database.mjs';
 import { initializeStore } from './migration.mjs';
 import { organize, enrich } from './jobs.mjs';
@@ -19,6 +19,7 @@ import { embeddingSpace, indexEmbeddings, askRepositories } from './ai.mjs';
 import { searchRepositories } from './search.mjs';
 import { getAuthUser, handleAuthRoutes, isAllowedHost, isSameOrigin } from './auth.mjs';
 import { initLogger, logError, readRecentLogs } from './logger.mjs';
+import { scoreEvalCase } from './scripts/eval-live-rag.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const dataDir=process.env.DATA_DIR?path.resolve(process.env.DATA_DIR):path.join(root,'data');
 await mkdir(dataDir,{recursive:true,mode:0o700});
@@ -52,14 +53,25 @@ function localConfig(){
     embeddingBaseUrl,
   };
 }
-function effectiveConfig(){
+function configForMode(mode){
   const cloud=cloudConfig();
-  const mode=stored.providerMode==='local'?'local':'cloud';
   if(mode==='local'){
     const local=localConfig();
     return {...cloud,providerMode:'local',baseUrl:local.baseUrl,model:local.model,apiKey:'',embeddingModel:local.embeddingModel,embeddingBaseUrl:local.embeddingBaseUrl||local.baseUrl,embeddingApiKey:''};
   }
   return {...cloud,providerMode:'cloud'};
+}
+function effectiveConfig(){
+  return configForMode(stored.providerMode==='local'?'local':'cloud');
+}
+const evalCasesFile=path.join(root,'scripts','live-rag-eval-cases.json');
+const evalHistoryFile=path.join(dataDir,'eval-history.jsonl');
+async function readEvalCases(){return await readJson(evalCasesFile,[]);}
+async function readEvalHistory(){
+  try{
+    const text=await readFile(evalHistoryFile,'utf8');
+    return text.split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(Boolean).reverse();
+  }catch{return [];}
 }
 function publicConfig(req){
   const c=effectiveConfig(),cloud=cloudConfig(),local=localConfig(),user=req?getAuthUser(req):null;
@@ -198,8 +210,82 @@ const server=http.createServer(async(req,res)=>{
       const limit=Number(url.searchParams.get('limit')||100);
       return send(res,200,{retentionDays:Number(process.env.LOG_RETENTION_DAYS||3),items:readRecentLogs({limit})});
     }
+    if(req.method==='GET'&&route==='/api/eval/summary'){
+      const cases=await readEvalCases();
+      const history=await readEvalHistory();
+      const latestByCase={};
+      for(const c of cases)latestByCase[c.id]={local:null,cloud:null};
+      for(const row of history){
+        if(!latestByCase[row.id])continue;
+        const m=row.providerMode==='local'?'local':'cloud';
+        const cur=latestByCase[row.id][m];
+        if(!cur||(cur.engine!=='rag'&&row.engine==='rag'))latestByCase[row.id][m]=row;
+      }
+      const lCfg=configForMode('local'), cCfg=configForMode('cloud');
+      const lStats=store.stats(account,embeddingSpace(lCfg));
+      const cStats=store.stats(account,embeddingSpace(cCfg));
+      return send(res,200,{
+        cases,
+        latestByCase,
+        history:history.slice(0,50),
+        models:{
+          local:{model:lCfg.model||'',embeddingModel:lCfg.embeddingModel||'',ready:Boolean(lCfg.model),vectorCoverage:`${lStats.embedded}/${lStats.chunks}`},
+          cloud:{model:cCfg.model||'',embeddingModel:cCfg.embeddingModel||'',ready:Boolean(hasLlmAuth(cCfg)&&cCfg.model),vectorCoverage:`${cStats.embedded}/${cStats.chunks}`},
+        },
+      });
+    }
+    if(req.method==='POST'&&route==='/api/eval/run'){
+      if(!authUser)return send(res,401,{error:'游客仅支持查看评测结果，请先登录后再运行评测。'});
+      if(asking||job.running)return send(res,409,{error:'已有任务或搜索正在进行，请稍候再试。'});
+      const input=await body(req);
+      const reqMode=['local','cloud','both'].includes(input.mode)?input.mode:'both';
+      const modes=reqMode==='both'?['cloud','local']:[reqMode];
+      const allCases=await readEvalCases();
+      const targetCases=input.caseId&&input.caseId!=='all'?allCases.filter(c=>c.id===input.caseId):allCases;
+      if(!targetCases.length)return send(res,400,{error:'未找到指定的评测用例。'});
+      asking=true;
+      let aborted=false;
+      req.on('close',()=>{aborted=true;});
+      req.setTimeout?.(0);res.setTimeout?.(0);
+      res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no','X-Content-Type-Options':'nosniff'});
+      const emit=(event,payload)=>{if(!res.writableEnded)res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);};
+      const tasks=[];
+      for(const m of modes)for(const item of targetCases)tasks.push({mode:m,item});
+      emit('start',{total:tasks.length,modes,caseCount:targetCases.length});
+      try{
+        let done=0;
+        for(const {mode:m,item} of tasks){
+          if(aborted)break;
+          const runCfg=configForMode(m);
+          const stats=store.stats(account,embeddingSpace(runCfg));
+          emit('progress',{done,total:tasks.length,mode:m,id:item.id,query:item.query,model:runCfg.model||'未配置'});
+          const started=Date.now();
+          const result=await searchRepositories({store,account,query:item.query,config:runCfg});
+          const durationMs=Date.now()-started;
+          const metrics=scoreEvalCase(item,result);
+          const record={
+            time:new Date().toISOString(),
+            providerMode:m,
+            model:runCfg.model||'',
+            embeddingModel:runCfg.embeddingModel||'',
+            vectorCoverage:`${stats.embedded}/${stats.chunks}`,
+            durationMs,
+            ...metrics,
+          };
+          await appendFile(evalHistoryFile,JSON.stringify(record)+'\n','utf8');
+          done++;
+          emit('case_done',{done,total:tasks.length,record});
+        }
+        emit('done',{aborted,done});
+      }catch(error){
+        emit('error',{error:safeError(error)});
+      }finally{
+        asking=false;if(!res.writableEnded)res.end();
+      }
+      return;
+    }
     if(req.method==='GET'&&route==='/api/export')return send(res,200,store.export());
-    const files={'/':['index.html','text/html; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};
+    const files={'/':['index.html','text/html; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/eval.html':['eval.html','text/html; charset=utf-8'],'/eval.js':['eval.js','text/javascript; charset=utf-8']};
     if(req.method==='GET'&&files[route]){const[name,type]=files[route];return send(res,200,await readFile(path.join(root,'public',name)),type);}
     send(res,404,{error:'页面不存在。'});
   }catch(error){

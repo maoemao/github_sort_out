@@ -24,5 +24,164 @@
       "ai-agent-skill-architectural-concept-design",
       "system-design-notes"
     ]
+  },
+  {
+    "id": "rag-and-memory",
+    "query": "RAG 知识库与长期记忆",
+    "description": "查找 RAG 检索框架、个人知识库问答系统以及 Agent 持久记忆方案",
+    "tier1": [
+      "rag-anything",
+      "mem0",
+      "my_note",
+      "github_sort_out",
+      "gbrain"
+    ],
+    "tier2": [
+      "graphify",
+      "docling",
+      "markitdown",
+      "chat_agent",
+      "chat_agent_learning"
+    ],
+    "noise": [
+      "weight_loss_diary",
+      "diary",
+      "ebook-treasure-chest",
+      "SqliteDemo"
+    ]
+  },
+  {
+    "id": "ai-video-creation",
+    "query": "AI 制作短视频和宣传片",
+    "description": "查找用 AI/Agent 或代码流水线制作短视频、宣传片与分镜动画的工具（排除普通影视播放器）",
+    "tier1": [
+      "story-studio",
+      "vibe-knowledge-film",
+      "huashu-motion",
+      "openmontage",
+      "remotion"
+    ],
+    "tier2": [
+      "animate",
+      "guiji-storybook-english",
+      "lemo-opuscar",
+      "awesome-opus5-5-videos",
+      "manim"
+    ],
+    "noise": [
+      "guoapp",
+      "stremio-web",
+      "bxkp.org",
+      "LiveStudio-Live"
+    ]
+  },
+  {
+    "id": "voice-and-subtitle",
+    "query": "语音识别、实时字幕和声音克隆",
+    "description": "查找语音转文字、会议实时字幕、语音输入与 TTS 声音克隆相关仓库（排除纯音乐管理）",
+    "tier1": [
+      "cicada",
+      "voicekey",
+      "whisperx",
+      "voxcpm",
+      "vibevoice"
+    ],
+    "tier2": [
+      "mygo-music"
+    ],
+    "noise": [
+      "music_tag",
+      "guoapp",
+      "stremio-web",
+      "chat_room_backend"
+    ]
+  },
+  {
+    "id": "mcp-dev-tools",
+    "query": "MCP 协议连接外部工具",
+    "description": "查找通过 MCP 让编码 Agent 操作浏览器、Excel、Blender、小程序或可视化工作台的工具",
+    "tier1": [
+      "chrome-devtools-mcp",
+      "mcp-for-blender",
+      "mcp-server-excel",
+      "wmpfworkbench-go",
+      "screenbench",
+      "stitch-skills"
+    ],
+    "tier2": [
+      "chat_agent",
+      "guiji-storybook-english",
+      "wxa-runner"
+    ],
+    "noise": [
+      "tailcat",
+      "Shadowrocket-ADBlock-Rules-Forever",
+      "piko",
+      "hghub"
+    ]
+  },
+  {
+    "id": "pindou-tools",
+    "query": "拼豆图纸生成和色卡匹配",
+    "description": "精准查找拼豆图纸制作与色卡匹配工具（窄领域高精准测试）",
+    "tier1": [
+      "ai-pindou",
+      "perler-beads",
+      "pin-dou",
+      "pindou"
+    ],
+    "tier2": [
+      "pixelfx",
+      "pixel-gif-sticker-pack"
+    ],
+    "noise": [
+      "comfyui",
+      "ai-pose-gallery-zh",
+      "design-playful-app-icons",
+      "diagram-design"
+    ]
+  },
+  {
+    "id": "office-doc-parsing",
+    "query": "把 PDF 或 Word、Excel 文档转给 AI 处理",
+    "description": "查找办公文档解析、转 Markdown、读写 Office 文件或把书籍 PDF 转成 Skill 的工具",
+    "tier1": [
+      "docling",
+      "markitdown",
+      "officecli",
+      "mcp-server-excel",
+      "book-to-skill"
+    ],
+    "tier2": [
+      "translate-book",
+      "obsidian-skills",
+      "filee"
+    ],
+    "noise": [
+      "ebook-treasure-chest",
+      "papermorph",
+      "diary",
+      "ai-agent-book"
+    ]
+  },
+  {
+    "id": "switch-apple-port",
+    "query": "在 iPhone 或 Mac 上运行 Switch 游戏",
+    "description": "跨语种查询 Switch 游戏移植与 Apple Metal 兼容运行项目（排除普通网页游戏和 Apple UI 技能）",
+    "tier1": [
+      "nx2apple",
+      "nxnative",
+      "s2arm",
+      "eden-ns2"
+    ],
+    "tier2": [
+      "d2r-mobile"
+    ],
+    "noise": [
+      "rongxin-breakout",
+      "claude-code-game-studios",
+      "three.js",
+      "apple-design-skill"
+    ]
   }
 ]

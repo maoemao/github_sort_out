@@ -33,6 +33,8 @@ export async function searchRepositories({store,account,query,filters={},config=
     const candMap=new Map((result.candidates||[]).map(c=>[c.repoId,c]));
     const sourceSet=new Set((result.sources||[]).map(s=>s.repoId));
     const citedSet=new Set((result.sources||[]).filter(s=>s.used).map(s=>s.repoId));
+    const hasRerank=(result.candidates||[]).some(c=>c.reranked);
+    const hasCitations=citedSet.size>0||(result.candidates||[]).some(c=>c.usedInAnswer);
     const seen=new Set(), aiItems=[], dbItems=[];
     const orderedIds=[...(result.sources||[]).map(s=>s.repoId),...(result.candidates||[]).map(c=>c.repoId),...exact.items.map(r=>r.id)];
     for(const id of orderedIds){
@@ -43,7 +45,8 @@ export async function searchRepositories({store,account,query,filters={},config=
       const usedInAnswer=citedSet.has(id)||!!info?.usedInAnswer;
       const reranked=!!info?.reranked;
       const inContext=sourceSet.has(id)||!!info?.inContext;
-      const aiPicked=usedInAnswer||reranked||inContext;
+      // 当未触发重排（候选≤6）且模型已明确引用部分来源时，仅把模型实际引用的归入 AI 筛查，未被模型采用的背景上下文自动落入数据库补充区，无需强行调低重排阈值。
+      const aiPicked=hasRerank?(usedInAnswer||reranked):hasCitations?usedInAnswer:inContext;
       const dbMatched=exactSet.has(id);
       const matchedBy=info?.matchedBy?[...info.matchedBy]:[];
       if(dbMatched&&!matchedBy.includes('字面'))matchedBy.push('字面');

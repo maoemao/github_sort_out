@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RAG Eval · 云端 vs 本地模型对比台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/eval.js" defer></script>
+</head>
+<body class="eval-body">
+  <div class="eval-shell">
+    <header class="eval-header">
+      <div class="eval-title-group">
+        <a class="nav-link-btn secondary" href="/">← 返回仓库列表</a>
+        <div>
+          <h1>RAG Eval 对比台</h1>
+          <p class="muted eval-subtitle">同一套基准测试集，实时横向对比云端大模型与本地小模型的召回率、精准率、零噪声与耗时</p>
+        </div>
+      </div>
+      <div id="modelBadges" class="eval-model-badges"></div>
+    </header>
+
+    <section class="eval-controls">
+      <div class="eval-control-group">
+        <label for="caseSelect">评测范围</label>
+        <select id="caseSelect"><option value="all">全部测试用例</option></select>
+      </div>
+      <div class="eval-actions">
+        <button id="runCloud" class="secondary">跑云端模型</button>
+        <button id="runLocal" class="secondary">跑本地模型</button>
+        <button id="runBoth">一键双端对比</button>
+        <button id="stopEval" class="secondary" hidden>停止评测</button>
+      </div>
+    </section>
+
+    <section id="evalProgressPanel" class="progress-panel" aria-live="polite" hidden>
+      <div class="progress-title">
+        <strong id="evalPhase">准备开始评测…</strong>
+        <span id="evalStepCount" class="muted"></span>
+      </div>
+      <p id="evalProgressText"></p>
+      <progress id="evalProgress" max="1" value="0"></progress>
+      <div id="evalError" class="error" hidden></div>
+    </section>
+
+    <section id="kpiGrid" class="eval-kpi-grid" aria-label="双端核心指标汇总"></section>
+
+    <section class="eval-section">
+      <div class="list-heading">
+        <h2>逐题横向对比（云端 vs 本地）</h2>
+        <div id="compareCount" class="muted"></div>
+      </div>
+      <div id="compareList" class="eval-compare-list"></div>
+    </section>
+
+    <section class="eval-section">
+      <details id="historyPanel" class="eval-history">
+        <summary>历史评测记录（最近 30 条 · 与命令行 `npm run eval:live` 共享）</summary>
+        <div id="historyTableWrap" class="eval-table-wrap"></div>
+      </details>
+    </section>
+  </div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
