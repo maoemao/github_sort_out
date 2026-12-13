@@ -72,7 +72,7 @@ function render(){
   $('grid').innerHTML=catalog.items.map(r=>renderCard(r,false)).join('');
  }
 }
-async function refreshCatalog(){const current=++requestId;const result=await api('/api/repositories?'+new URLSearchParams(filters()));if(current!==requestId)return;catalog=result;fillChoices();if(searchResult&&submittedQuery){const currentItems=new Map(result.items.map(r=>[r.id,r]));catalog.items=searchResult.items.map(r=>{const fresh=currentItems.get(r.id);return fresh?{...fresh,_match:r._match}:null;}).filter(Boolean);catalog.total=catalog.items.length;}render();}
+async function refreshCatalog(){const current=++requestId;const result=await api('api/repositories?'+new URLSearchParams(filters()));if(current!==requestId)return;catalog=result;fillChoices();if(searchResult&&submittedQuery){const currentItems=new Map(result.items.map(r=>[r.id,r]));catalog.items=searchResult.items.map(r=>{const fresh=currentItems.get(r.id);return fresh?{...fresh,_match:r._match}:null;}).filter(Boolean);catalog.total=catalog.items.length;}render();}
 function updateAuthUI(){
   const btn=$('authButton');
   if(btn)btn.textContent=auth.authenticated?`${auth.username} · 退出`:'登录';
@@ -113,7 +113,7 @@ async function runSearch(){
  if(!query){$('answerPanel').hidden=true;renderTrace([]);await refreshCatalog();return;}
  searchBusy=true;searchControls();$('answerPanel').hidden=false;$('tracePanel').open=true;renderTrace([{step:1,stage:'plan',title:'启动检索流水线',status:'running',durationMs:0,summary:'正在连接检索引擎…'}]);$('answer').hidden=true;$('answer').textContent='';$('sources').innerHTML='';$('answerMode').textContent='正在分析与检索…';$('retrievalDetails').hidden=true;$('indexStatus').textContent='正在搜索…';
  try{
-  const response=await fetch('/api/search/stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,filters:filters()})});
+  const response=await fetch('api/search/stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,filters:filters()})});
   if(!response.ok){let errData={};try{errData=await response.json();}catch{}throw Error(errData.error||`请求失败（${response.status}）`);}
   const reader=response.body.getReader(),decoder=new TextDecoder();
   let buf='',finalResult=null;
@@ -144,7 +144,7 @@ async function runSearch(){
 }
 
 function showOrganizationResult(job){
- if(job.running||!job.finishedAt||requestedJobRoute!=='/api/organize'||job.startedAt!==requestedJobId||lastResultJobId===job.startedAt||isConfigNotice(job.error))return;
+ if(job.running||!job.finishedAt||requestedJobRoute!=='api/organize'||job.startedAt!==requestedJobId||lastResultJobId===job.startedAt||isConfigNotice(job.error))return;
  lastResultJobId=job.startedAt;
  $('resultTitle').textContent=job.cancelled?'已取消整理':job.error?'整理未完成':'整理完成';
  $('resultMessage').textContent=job.cancelled?'已中止本轮整理，已完成的结果已保存到本地数据库。':job.error||((job.failed||0)>0?'本轮整理完成，部分仓库失败，可稍后重试。':(job.pending||0)===0?'没有新增仓库，本轮无需重新整理。':`本轮新增整理 ${job.succeeded||0} 个仓库。`);
@@ -152,17 +152,17 @@ function showOrganizationResult(job){
  $('resultStats').innerHTML=[['读取仓库',job.total],['已整理跳过',job.skipped],['本轮成功',job.succeeded],['失败',job.failed]].map(([label,value])=>`<div><dt>${label}</dt><dd>${Number(value)||0}</dd></div>`).join('');
  if(!$('resultDialog').open)$('resultDialog').showModal();
 }
-function renderJob(job){showOrganizationResult(job);const configNotice=!job.running&&isConfigNotice(job.error);$('jobPanel').hidden=configNotice||(!job.running&&(!job.error||(requestedJobRoute==='/api/organize'&&job.startedAt===requestedJobId)));jobRunning=job.running;searchControls();if(configNotice){const stamp=(job.startedAt||'')+'|'+job.error;if(requestedJobId&&job.startedAt===requestedJobId&&stamp!==lastConfigNotice){lastConfigNotice=stamp;toast(job.error);}$('jobError').hidden=true;$('jobError').textContent='';return;}$('phase').textContent=job.phase;$('organize').textContent=job.running?'处理中…':'整理仓库';const streamInfo=job.running&&job.stream?` · 模型已吐字 ${job.stream.outputChars} 字${job.stream.reasoningChars?`（思考 ${job.stream.reasoningChars} 字）`:''}${job.stream.charsPerSec?` · ${job.stream.charsPerSec} 字/s`:''} · ${job.stream.elapsedSec}s`:'';
+function renderJob(job){showOrganizationResult(job);const configNotice=!job.running&&isConfigNotice(job.error);$('jobPanel').hidden=configNotice||(!job.running&&(!job.error||(requestedJobRoute==='api/organize'&&job.startedAt===requestedJobId)));jobRunning=job.running;searchControls();if(configNotice){const stamp=(job.startedAt||'')+'|'+job.error;if(requestedJobId&&job.startedAt===requestedJobId&&stamp!==lastConfigNotice){lastConfigNotice=stamp;toast(job.error);}$('jobError').hidden=true;$('jobError').textContent='';return;}$('phase').textContent=job.phase;$('organize').textContent=job.running?'处理中…':'整理仓库';const streamInfo=job.running&&job.stream?` · 模型已吐字 ${job.stream.outputChars} 字${job.stream.reasoningChars?`（思考 ${job.stream.reasoningChars} 字）`:''}${job.stream.charsPerSec?` · ${job.stream.charsPerSec} 字/s`:''} · ${job.stream.elapsedSec}s`:'';
 $('progressText').textContent=job.startedAt?`本轮处理 ${job.total} 项 · 跳过 ${job.skipped} 项 · 成功 ${job.succeeded} 项 · 失败 ${job.failed} 项${job.current?` · 当前：${job.current}`:''}${streamInfo}`:'已完成分类直接跳过；补全详细说明与向量索引也分别增量执行。';const cancelBtn=$('cancelJob');
 if(cancelBtn){cancelBtn.hidden=!job.running;cancelBtn.disabled=!!job.cancelled;cancelBtn.textContent=job.cancelled?'正在取消…':'取消任务';}
 $('progress').hidden=!job.running;$('progress').max=Math.max(1,job.total);$('progress').value=Math.min(job.total,job.succeeded+job.failed);$('jobError').hidden=!job.error;$('jobError').textContent=job.error||'';}
-async function poll(){if(polling)return;polling=true;try{const job=await api('/api/job');renderJob(job);await refreshCatalog();if(job.running)setTimeout(poll,1600);}catch(error){$('jobPanel').hidden=false;$('jobError').hidden=false;$('jobError').textContent=error.message;}finally{polling=false;}}
+async function poll(){if(polling)return;polling=true;try{const job=await api('api/job');renderJob(job);await refreshCatalog();if(job.running)setTimeout(poll,1600);}catch(error){$('jobPanel').hidden=false;$('jobError').hidden=false;$('jobError').textContent=error.message;}finally{polling=false;}}
 async function startJob(route,data={}){try{
- if(route==='/api/enrich'||route==='/api/index'){
-  config=await api('/api/config');let notice='';
-  if(route==='/api/enrich'&&((!config.hasApiKey&&!config.isLocalLlm)||!config.model))notice='请先配置 LLM 模型（云端服务还需 Key），再补全详细说明。';
-  if(route==='/api/index'&&!config.embeddingModel)notice='请先配置 Embedding 模型，再建立向量索引。';
-  else if(route==='/api/index'&&!config.hasEmbeddingKey&&!config.hasApiKey&&!config.isLocalEmbedding)notice='请先配置 Embedding Key 或 LLM Key（本地模型可留空），再建立向量索引。';
+ if(route==='api/enrich'||route==='api/index'){
+  config=await api('api/config');let notice='';
+  if(route==='api/enrich'&&((!config.hasApiKey&&!config.isLocalLlm)||!config.model))notice='请先配置 LLM 模型（云端服务还需 Key），再补全详细说明。';
+  if(route==='api/index'&&!config.embeddingModel)notice='请先配置 Embedding 模型，再建立向量索引。';
+  else if(route==='api/index'&&!config.hasEmbeddingKey&&!config.hasApiKey&&!config.isLocalEmbedding)notice='请先配置 Embedding Key 或 LLM Key（本地模型可留空），再建立向量索引。';
   if(notice){$('jobPanel').hidden=true;toast(notice);return;}
  }
  const started=await api(route,{method:'POST',body:JSON.stringify(data)});requestedJobId=started.startedAt;requestedJobRoute=route;renderJob(started);await poll();
@@ -173,7 +173,7 @@ async function detectLocalModels(){
  btn.disabled=true;status.textContent='正在检测本机 Ollama / LM Studio / 8080 服务…';
  try{
   const extra=$('localBaseUrlInput').value.trim();
-  const data=await api('/api/local-models'+(extra?'?baseUrl='+encodeURIComponent(extra):''));
+  const data=await api('api/local-models'+(extra?'?baseUrl='+encodeURIComponent(extra):''));
   const providers=data.providers||[];
   const chatModels=[],embedModels=[];
   for(const p of providers)for(const m of p.models)(m.isEmbedding?embedModels:chatModels).push({provider:p.name,baseUrl:p.baseUrl,id:m.id});
@@ -253,14 +253,14 @@ $('localEmbedSelect').onchange=()=>{
  $('localEmbedModelInput').value=picked.id;
 };
 $('settingsButton').onclick=()=>{if(!auth.authenticated){openLogin('游客仅支持浏览，请先登录。');return;}showConfig();};$('closeSettings').onclick=()=>$('settings').close();
-$('authButton').onclick=async()=>{if(!auth.authenticated){openLogin();return;}await api('/api/auth/logout',{method:'POST'});auth={authenticated:false,username:null};updateAuthUI();toast('已退出登录。');};
+$('authButton').onclick=async()=>{if(!auth.authenticated){openLogin();return;}await api('api/auth/logout',{method:'POST'});auth={authenticated:false,username:null};updateAuthUI();toast('已退出登录。');};
 $('closeLogin').onclick=()=>$('loginDialog').close();
-$('loginForm').onsubmit=async e=>{e.preventDefault();$('loginSubmit').disabled=true;$('loginError').hidden=true;try{auth=await api('/api/auth/login',{method:'POST',body:JSON.stringify({username:$('loginUsername').value.trim(),password:$('loginPassword').value})});config=await api('/api/config');$('loginDialog').close();updateAuthUI();render();toast(`已登录：${auth.username}`);}catch(err){$('loginError').hidden=false;$('loginError').textContent=err.message;}finally{$('loginSubmit').disabled=false;}};
-$('configForm').onsubmit=async e=>{e.preventDefault();$('saveConfig').disabled=true;try{const values=editingProviderMode==='local'?{providerMode:'local',username:$('username').value,localBaseUrl:$('localBaseUrlInput').value,localModel:$('localModelInput').value,localEmbeddingModel:$('localEmbedModelInput').value,localEmbeddingBaseUrl:$('localEmbedSelect').value?JSON.parse($('localEmbedSelect').value).baseUrl:$('localBaseUrlInput').value,githubToken:$('githubToken').value}:{...Object.fromEntries(['username','baseUrl','model','apiKey','githubToken','embeddingModel','embeddingBaseUrl','embeddingApiKey'].map(k=>[k,$(k).value])),providerMode:'cloud'};for(const[id,key]of [['clearKey','apiKey'],['clearToken','githubToken'],['clearEmbeddingKey','embeddingApiKey']])if($(id).checked)values[key]=null;config=await api('/api/config',{method:'PUT',body:JSON.stringify(values)});for(const id of ['apiKey','githubToken','embeddingApiKey'])$(id).value='';$('settings').close();category='all';searchResult=null;submittedQuery='';$('question').value='';$('answerPanel').hidden=true;await refreshCatalog();toast(editingProviderMode==='local'?`已切换为本地模型：${config.model||'未指定'}`:'已切换为线上模型配置。');}catch(error){$('configError').hidden=false;$('configError').textContent=error.message;}finally{$('saveConfig').disabled=false;}};
-$('organize').onclick=()=>startJob('/api/organize');$('enrich').onclick=()=>startJob('/api/enrich');$('index').onclick=()=>startJob('/api/index');
+$('loginForm').onsubmit=async e=>{e.preventDefault();$('loginSubmit').disabled=true;$('loginError').hidden=true;try{auth=await api('api/auth/login',{method:'POST',body:JSON.stringify({username:$('loginUsername').value.trim(),password:$('loginPassword').value})});config=await api('api/config');$('loginDialog').close();updateAuthUI();render();toast(`已登录：${auth.username}`);}catch(err){$('loginError').hidden=false;$('loginError').textContent=err.message;}finally{$('loginSubmit').disabled=false;}};
+$('configForm').onsubmit=async e=>{e.preventDefault();$('saveConfig').disabled=true;try{const values=editingProviderMode==='local'?{providerMode:'local',username:$('username').value,localBaseUrl:$('localBaseUrlInput').value,localModel:$('localModelInput').value,localEmbeddingModel:$('localEmbedModelInput').value,localEmbeddingBaseUrl:$('localEmbedSelect').value?JSON.parse($('localEmbedSelect').value).baseUrl:$('localBaseUrlInput').value,githubToken:$('githubToken').value}:{...Object.fromEntries(['username','baseUrl','model','apiKey','githubToken','embeddingModel','embeddingBaseUrl','embeddingApiKey'].map(k=>[k,$(k).value])),providerMode:'cloud'};for(const[id,key]of [['clearKey','apiKey'],['clearToken','githubToken'],['clearEmbeddingKey','embeddingApiKey']])if($(id).checked)values[key]=null;config=await api('api/config',{method:'PUT',body:JSON.stringify(values)});for(const id of ['apiKey','githubToken','embeddingApiKey'])$(id).value='';$('settings').close();category='all';searchResult=null;submittedQuery='';$('question').value='';$('answerPanel').hidden=true;await refreshCatalog();toast(editingProviderMode==='local'?`已切换为本地模型：${config.model||'未指定'}`:'已切换为线上模型配置。');}catch(error){$('configError').hidden=false;$('configError').textContent=error.message;}finally{$('saveConfig').disabled=false;}};
+$('organize').onclick=()=>startJob('api/organize');$('enrich').onclick=()=>startJob('api/enrich');$('index').onclick=()=>startJob('api/index');
 $('cancelJob').onclick=async()=>{
  $('cancelJob').disabled=true;$('cancelJob').textContent='正在取消…';
- try{const next=await api('/api/job/cancel',{method:'POST'});renderJob(next);toast('已发送取消指令，正在停止当前任务…');}
+ try{const next=await api('api/job/cancel',{method:'POST'});renderJob(next);toast('已发送取消指令，正在停止当前任务…');}
  catch(error){toast(error.message);$('cancelJob').disabled=false;$('cancelJob').textContent='取消任务';}
 };
 $('categories').onclick=e=>{const b=e.target.closest('[data-category]');if(b&&!searchBusy){category=b.dataset.category;(submittedQuery?runSearch():refreshCatalog()).catch(e=>toast(e.message));}};
@@ -269,7 +269,7 @@ $('question').addEventListener('input',()=>{if(!$('question').value.trim()&&subm
 function section(title,values){return Array.isArray(values)&&values.length?`<h3>${title}</h3><ul>${values.map(v=>`<li>${esc(v)}</li>`).join('')}</ul>`:'';}
 function labelChoices(id,values,selected){const chosen=new Set(selected);$(id).innerHTML=values.map(value=>`<label class="label-choice"><input type="checkbox" value="${esc(value)}"${chosen.has(value)?' checked':''}><span>${esc(value)}</span></label>`).join('');}
 function checkedLabels(id){return [...$(id).querySelectorAll('input:checked')].map(input=>input.value);}
-async function openRepo(id){try{const r=await api('/api/repositories/'+id);activeRepo=r;$('repoTitle').textContent=r.name;$('repoContent').innerHTML=`<p><a href="https://github.com/${esc(r.fullName)}" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a></p>${r.homepage?`<p class="muted">项目网址：${esc(r.homepage)}</p>`:''}<p class="muted">GitHub 用户：${esc(r.owner)} · 语言：${esc(r.language)} · 主题：${esc((r.categories||[r.category]).join('、'))}</p><h3>详细说明</h3><p class="muted">${r.detailsSource==='llm'?'由模型整理':'当前为已有说明与 README 摘录；可点击补全生成中文分析'}</p><div class="long-text">${esc(r.detailedDescription||r.summary||r.description)}</div>${section('关键能力',r.features)}${section('适用场景',r.useCases)}${section('技术栈',r.techStack)}${section('限制与待确认',r.limitations)}${r.detailError&&!isConfigNotice(r.detailError)?`<p class="error">上次补全：${esc(r.detailError)}</p>`:''}<details class="readme"><summary>README 原文（${r.readmeText?.length||0} 字符）</summary><pre>${esc(r.readmeText||'未缓存 README，可点击补全详细说明时重新获取。')}</pre></details>`;labelChoices('repoCategory',catalog.categories,r.categories||[r.category]);labelChoices('repoUse',catalog.uses.filter(u=>u!=='未标记'),r.personalUses||[r.personalUse]);$('repoNotes').value=r.notes||'';const readOnly=!auth.authenticated;for(const inp of $('personalForm').querySelectorAll('input,textarea,button'))inp.disabled=readOnly;$('repoDialog').showModal();}catch(error){toast(error.message);}}
+async function openRepo(id){try{const r=await api('api/repositories/'+id);activeRepo=r;$('repoTitle').textContent=r.name;$('repoContent').innerHTML=`<p><a href="https://github.com/${esc(r.fullName)}" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a></p>${r.homepage?`<p class="muted">项目网址：${esc(r.homepage)}</p>`:''}<p class="muted">GitHub 用户：${esc(r.owner)} · 语言：${esc(r.language)} · 主题：${esc((r.categories||[r.category]).join('、'))}</p><h3>详细说明</h3><p class="muted">${r.detailsSource==='llm'?'由模型整理':'当前为已有说明与 README 摘录；可点击补全生成中文分析'}</p><div class="long-text">${esc(r.detailedDescription||r.summary||r.description)}</div>${section('关键能力',r.features)}${section('适用场景',r.useCases)}${section('技术栈',r.techStack)}${section('限制与待确认',r.limitations)}${r.detailError&&!isConfigNotice(r.detailError)?`<p class="error">上次补全：${esc(r.detailError)}</p>`:''}<details class="readme"><summary>README 原文（${r.readmeText?.length||0} 字符）</summary><pre>${esc(r.readmeText||'未缓存 README，可点击补全详细说明时重新获取。')}</pre></details>`;labelChoices('repoCategory',catalog.categories,r.categories||[r.category]);labelChoices('repoUse',catalog.uses.filter(u=>u!=='未标记'),r.personalUses||[r.personalUse]);$('repoNotes').value=r.notes||'';const readOnly=!auth.authenticated;for(const inp of $('personalForm').querySelectorAll('input,textarea,button'))inp.disabled=readOnly;$('repoDialog').showModal();}catch(error){toast(error.message);}}
 $('grid').onclick=e=>{const b=e.target.closest('[data-detail]');if(b)openRepo(b.dataset.detail);};$('closeRepo').onclick=()=>$('repoDialog').close();
 const repoDialog=$('repoDialog');
 let backdropPointerDown=false;
@@ -278,11 +278,11 @@ repoDialog.addEventListener('pointerdown',event=>{backdropPointerDown=isRepoBack
 repoDialog.addEventListener('click',event=>{if(backdropPointerDown&&isRepoBackdrop(event))repoDialog.close();backdropPointerDown=false;});
 repoDialog.addEventListener('close',()=>{backdropPointerDown=false;});
 
-$('personalForm').onsubmit=async e=>{e.preventDefault();$('savePersonal').disabled=true;try{await api('/api/repositories/'+activeRepo.id,{method:'PUT',body:JSON.stringify({categories:checkedLabels('repoCategory'),personalUses:checkedLabels('repoUse'),notes:$('repoNotes').value})});$('repoDialog').close();await refreshCatalog();toast('已保存到 SQLite，搜索与检索片段已更新；若使用向量检索，请重建缺失的向量索引。');}catch(error){toast(error.message);}finally{$('savePersonal').disabled=false;}};
-$('enrichOne').onclick=()=>{const id=activeRepo.id;$('repoDialog').close();startJob('/api/enrich',{ids:[id]});};
+$('personalForm').onsubmit=async e=>{e.preventDefault();$('savePersonal').disabled=true;try{await api('api/repositories/'+activeRepo.id,{method:'PUT',body:JSON.stringify({categories:checkedLabels('repoCategory'),personalUses:checkedLabels('repoUse'),notes:$('repoNotes').value})});$('repoDialog').close();await refreshCatalog();toast('已保存到 SQLite，搜索与检索片段已更新；若使用向量检索，请重建缺失的向量索引。');}catch(error){toast(error.message);}finally{$('savePersonal').disabled=false;}};
+$('enrichOne').onclick=()=>{const id=activeRepo.id;$('repoDialog').close();startJob('api/enrich',{ids:[id]});};
 $('askForm').onsubmit=e=>{e.preventDefault();runSearch().catch(error=>toast(error.message));};
-$('export').onclick=async()=>{try{const result=await api('/api/export');const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='github-sort-out-sqlite-export.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){toast(error.message);}};
-(async()=>{try{config=await api('/api/config');auth={authenticated:!!config.authenticated,username:config.usernameAuth||null};updateAuthUI();await poll();}catch(error){toast(error.message);}})();
+$('export').onclick=async()=>{try{const result=await api('api/export');const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='github-sort-out-sqlite-export.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){toast(error.message);}};
+(async()=>{try{config=await api('api/config');auth={authenticated:!!config.authenticated,username:config.usernameAuth||null};updateAuthUI();await poll();}catch(error){toast(error.message);}})();
 
 $('closeResult').onclick=()=>$('resultDialog').close();
 const resultDialog=$('resultDialog');let resultBackdropDown=false;

@@ -228,7 +228,7 @@ function setRunningState(active) {
 }
 
 async function loadSummary() {
-  const res = await fetch('/api/eval/summary');
+  const res = await fetch('api/eval/summary');
   if (!res.ok) throw new Error(`加载失败（HTTP ${res.status}）`);
   summary = await res.json();
   renderAll();
@@ -247,7 +247,7 @@ async function runEval(mode, caseId = $('caseSelect').value) {
   $('evalProgress').max = 1;
 
   try {
-    const res = await fetch('/api/eval/run', {
+    const res = await fetch('api/eval/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode, caseId }),

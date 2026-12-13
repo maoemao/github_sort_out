@@ -87,7 +87,7 @@ function publicConfig(req){
   };
 }
 let job={running:false,phase:'等待整理',total:0,skipped:0,succeeded:0,failed:0,current:'',error:null,cancelled:false};let jobController=null;let asking=false;
-function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);}
+function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self' https://tonyzou.biz https://www.tonyzou.biz; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);}
 function invalid(message){const e=new Error(message);e.safeMessage=message;throw e;}
 async function body(req){let content='';for await(const chunk of req){content+=chunk;if(content.length>50000)invalid('请求内容过大。');}try{return JSON.parse(content||'{}');}catch{invalid('JSON 格式无效。');}}
 function beginJob(work,name='job'){
